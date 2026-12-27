@@ -24,7 +24,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release }}
         run: |
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern neon-drift-web.zip --dir "$RUNNER_TEMP" -- "$RELEASE_TAG"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'neon-drift-web.zip*' --dir "$RUNNER_TEMP" -- "$RELEASE_TAG"
+          if [[ ! -f "$RUNNER_TEMP/neon-drift-web.zip" ]]; then
+            cat "$RUNNER_TEMP"/neon-drift-web.zip.part-* > "$RUNNER_TEMP/neon-drift-web.zip"
+          fi
+          if [[ -f "$RUNNER_TEMP/neon-drift-web.zip.sha256" ]]; then
+            (cd "$RUNNER_TEMP" && sha256sum -c neon-drift-web.zip.sha256)
+          fi
           unzip -q "$RUNNER_TEMP/neon-drift-web.zip" -d site
           test -s site/index.html
           test -s site/index.wasm
