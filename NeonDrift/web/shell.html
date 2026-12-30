@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>$GODOT_PROJECT_NAME</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            font-family: system-ui, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #090814;
+            color: #f5f2ff;
+        }
+
+        #canvas {
+            display: block;
+            touch-action: none;
+        }
+
+        #canvas:focus { outline: none; }
+
+        #loading {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            gap: 1.25rem;
+            padding: 1rem;
+            background: radial-gradient(ellipse at 50% 30%, #21183c, #090814 72%);
+        }
+
+        #splash {
+            max-width: min(100%, 23rem);
+            max-height: min(38vh, 16rem);
+            object-fit: contain;
+        }
+
+        #splash.show-image--false { display: none; }
+        #splash.use-filter--false { image-rendering: pixelated; }
+
+        #loading-panel {
+            box-sizing: border-box;
+            width: min(100%, 28rem);
+            padding: 1rem 1.25rem;
+            border: 1px solid #a596d03d;
+            border-radius: 1.125rem;
+            background: linear-gradient(115deg,#11233acc,#160d2ed9);
+        }
+
+        .loading-heading {
+            display: flex;
+            justify-content: space-between;
+            gap: 1rem;
+            font-weight: 600;
+        }
+
+        #loading-progress {
+            display: block;
+            width: 100%;
+            height: 0.35rem;
+            margin: 0.7rem 0 0.35rem;
+            accent-color: #58f7ff;
+        }
+
+        #loading-bytes, #failure-details {
+            margin: 0;
+            color: #cdc4df;
+            font-size: 0.875rem;
+        }
+
+        #loading-bytes, #loading-percent { font-variant-numeric: tabular-nums; }
+        #failure-details { margin-top: 0.375rem; overflow-wrap: anywhere; }
+
+        #reload {
+            margin-top: 0.75rem;
+            padding: 0.5rem 0.85rem;
+            border: 0;
+            border-radius: 0.75rem;
+            background: #d0c3ff;
+            color: #1f103d;
+            font: inherit;
+            cursor: pointer;
+        }
+
+        #credits {
+            position: fixed;
+            z-index: 1;
+            top: 0.75rem;
+            right: 0.75rem;
+            padding: 0.25rem 0.55rem;
+            border-radius: 0.35rem;
+            background: #080d2499;
+            border: 1px solid #58f7ff38;
+            text-decoration: none;
+            color: #fff;
+            font-size: 0.75rem;
+        }
+
+        [hidden] { display: none !important; }
+    </style>
+    <style>
+        #chapter { position:fixed; inset:0; display:grid; place-content:center; background:#080619e8; text-align:center; z-index:3 }
+        #chapter progress { width:min(70vw,22rem); height:5px; accent-color:#58f7ff }
+        #chapter button { padding:.7rem 1.6rem; margin:.9rem .4rem; border:0; border-radius:.7rem; background:#58f7ff; color:#10132a }
+        @media (max-height: 500px) { #credits { font-size:10px; top:4px; right:6px } }
+    </style>
+    $GODOT_HEAD_INCLUDE
+</head>
+<body>
+    <a id="credits" href="credits/" target="_blank" rel="noopener">UP 主 盒子姬 · 署名与许可</a>
+    <canvas id="canvas">此浏览器不支持 Canvas。</canvas>
+
+    <main id="loading">
+        <img id="splash" class="$GODOT_SPLASH_CLASSES" src="$GODOT_SPLASH" alt="">
+        <section id="loading-panel" aria-label="游戏加载">
+            <div class="loading-heading">
+                <span id="loading-phase" role="status">正在准备下载…</span>
+                <span id="loading-percent" aria-hidden="true"></span>
+            </div>
+            <div id="loading-transfer">
+                <progress id="loading-progress" aria-label="游戏资源下载进度"></progress>
+                <p id="loading-bytes" aria-hidden="true"></p>
+            </div>
+            <p id="failure-details" hidden></p>
+            <button id="reload" type="button" hidden>重新加载</button>
+            <noscript>
+                <style>#loading-phase, #loading-transfer { display: none; }</style>
+                请启用 JavaScript 后重新加载。
+            </noscript>
+        </section>
+    </main>
+
+    <div id="chapter" hidden role="status">
+        <p id="chapter-title"></p><progress id="chapter-progress"></progress>
+        <div><button id="retry" hidden>重试</button><button id="cancel">返回</button></div>
+    </div>
+    <script src="$GODOT_URL"></script>
+    <script>
+        const loading = document.getElementById('loading');
+        const phase = document.getElementById('loading-phase');
+        const percent = document.getElementById('loading-percent');
+        const progress = document.getElementById('loading-progress');
+        const bytes = document.getElementById('loading-bytes');
+        const failureDetails = document.getElementById('failure-details');
+        const reload = document.getElementById('reload');
+
+        reload.addEventListener('click', () => window.location.reload());
+
+        // Screen refresh is not exposed by Godot on the web. Sample the
+        // foreground browser's frame cadence while the resources download.
+        const frameIntervals = [];
+        let previousFrame;
+        function measureRefresh(timestamp) {
+            if (document.hidden) {
+                previousFrame = undefined;
+                requestAnimationFrame(measureRefresh);
+                return;
+            }
+            if (previousFrame !== undefined) frameIntervals.push(timestamp - previousFrame);
+            previousFrame = timestamp;
+            if (frameIntervals.length < 24) {
+                requestAnimationFrame(measureRefresh);
+                return;
+            }
+            frameIntervals.sort((a, b) => a - b);
+            window.neonDriftRefreshRate = 1000 / frameIntervals[12];
+        }
+        requestAnimationFrame(measureRefresh);
+
+        function formatMiB(size) {
+            return (size / (1024 * 1024)).toFixed(1);
+        }
+
+        function showDownloadProgress(current, total) {
+            const isStarting = total > 0 && current >= total;
+            const message = isStarting ? '下载完成，正在启动游戏…' : '正在下载游戏资源…';
+            if (phase.textContent !== message) phase.textContent = message;
+
+            if (total <= 0) {
+                progress.removeAttribute('value');
+                percent.textContent = '';
+                bytes.textContent = `已下载 ${formatMiB(current)} MiB`;
+                return;
+            }
+
+            const downloaded = Math.min(current, total);
+            progress.max = total;
+            progress.value = downloaded;
+            percent.textContent = `${Math.floor(downloaded / total * 100)}%`;
+            bytes.textContent = `${formatMiB(downloaded)} / ${formatMiB(total)} MiB`;
+        }
+
+        const chapterFiles = {};
+        window.hasRacePacks = Object.keys(chapterFiles).length > 0;
+        const panel = document.getElementById('chapter');
+        const title = document.getElementById('chapter-title');
+        const bar = document.getElementById('chapter-progress');
+        const retry = document.getElementById('retry');
+        const cancel = document.getElementById('cancel');
+        let engine;
+        let transfer;
+        window.racePack = {
+            state: 'idle',
+            open(song, name) {
+                const [file, size, digest] = chapterFiles[song];
+                const controller = new AbortController();
+                transfer = controller;
+                this.state = 'loading';
+                panel.hidden = false;
+                retry.hidden = true;
+                retry.onclick = () => this.open(song, name);
+                title.textContent = '正在加载 · ' + name;
+                bar.max = size;
+                bar.value = 0;
+                const timer = setTimeout(() => controller.abort(), 90000);
+                const download = async () => {
+                    const response = await fetch(file, {signal:controller.signal});
+                    if (!response.ok) throw new Error('HTTP ' + response.status);
+                    const reader = response.body.getReader();
+                    const bytes = new Uint8Array(size);
+                    let offset = 0;
+                    while (true) {
+                        const {done,value} = await reader.read();
+                        if (transfer !== controller) return;
+                        if (done) break;
+                        bytes.set(value,offset);
+                        offset += value.length;
+                        bar.value = offset;
+                        title.textContent = name + ' · ' + Math.floor(offset * 100 / size) + '%';
+                    }
+                    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+                    if (offset !== size || Array.from(hash, b=>b.toString(16).padStart(2,'0')).join('') !== digest)
+                        throw new Error('章节资源校验失败');
+                    if (transfer !== controller) return;
+                    engine.copyToFS('/' + file,bytes);
+                    this.path = '/' + file;
+                    this.state = 'ready';
+                };
+                download().catch(error => {
+                    if (transfer === controller) this.fail(error.message);
+                }).finally(() => clearTimeout(timer));
+            },
+            fail(message) {
+                this.state = 'failed';
+                title.textContent = '加载失败 · ' + message;
+                retry.hidden = false;
+                retry.focus();
+            },
+            close() {
+                transfer?.abort();
+                transfer = null;
+                this.state = 'idle';
+                panel.hidden = true;
+                document.getElementById('canvas').focus();
+            },
+            retry() { retry.click(); }
+        };
+        cancel.onclick = () => window.racePack.close();
+        document.addEventListener('keydown', event => {
+            if (!panel.hidden && event.key === 'Escape') window.racePack.close();
+        });
+        async function startGame() {
+            try {
+                if (typeof Engine === 'undefined') throw new Error('游戏启动脚本下载失败。');
+                const missing = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED });
+                if (missing.length > 0) throw new Error(`此浏览器缺少游戏所需功能：${missing.join('、')}`);
+
+                engine = new Engine($GODOT_CONFIG);
+                await engine.startGame({ onProgress: showDownloadProgress });
+                loading.remove();
+            } catch (error) {
+                console.error(error);
+                phase.textContent = '游戏加载失败';
+                percent.hidden = true;
+                document.getElementById('loading-transfer').hidden = true;
+                failureDetails.textContent = error.message || String(error);
+                failureDetails.hidden = false;
+                reload.hidden = false;
+            }
+        }
+
+        startGame();
+    </script>
+</body>
+</html>

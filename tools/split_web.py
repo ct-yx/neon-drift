@@ -1,0 +1,76 @@
+"""Split a fresh Godot 4.7 Web export into a base pack and per-race packs."""
+import hashlib
+import json
+import re
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+site = Path(sys.argv[1])
+source = site / 'index.pck'
+html = site / 'index.html'
+page = html.read_text()
+assert 'const chapterFiles = {};' in page, 'Run after a fresh export'
+songs = ['drive','coast','midnight','cloudline','violet','mirror_error','rain','before_sun','boss','ending']
+packs = {'base': [], **{song: [] for song in songs}}
+# The ending plays without a break after the final encounter.
+def group(name):
+    filename = name.split('/')[-1]
+    song = filename.split('.ogg-')[0] if filename.endswith('.oggvorbisstr') else filename.removesuffix('.halo')
+    if song == 'ending':
+        return 'boss'
+    return song if song in songs else 'base'
+
+def write_pack(target, header, entries, original):
+    index = []
+    with target.open('wb') as out:
+        out.write(header)
+        for key, offset, size, digest, flags in entries:
+            out.write(bytes(-out.tell() % 16))
+            index.append(key + struct.pack('<QQ16sI',out.tell()-len(header),size,digest,flags))
+            original.seek(len(header) + offset)
+            data = original.read(size)
+            assert len(data) == size
+            out.write(data)
+        out.write(bytes(-out.tell() % 16))
+        table = out.tell()
+        out.write(struct.pack('<I',len(index)))
+        out.writelines(index)
+        out.seek(32)
+        out.write(struct.pack('<Q',table))
+
+manifest = {}
+with source.open('rb') as f:
+    magic,version,major,minor,patch,flags,base,index = struct.unpack('<4s5I2Q',f.read(40))
+    assert (magic,version,flags)==(b'GDPC',4,2)
+    f.seek(0)
+    header = f.read(base)
+    f.seek(index)
+    for _ in range(struct.unpack('<I',f.read(4))[0]):
+        length = f.read(4)
+        name = f.read(struct.unpack('<I',length)[0])
+        entry = struct.unpack('<QQ16sI',f.read(36))
+        packs[group(name.rstrip(b'\0').decode())].append((length+name,*entry))
+    for song, entries in packs.items():
+        if song == 'ending': continue
+        target = site / (song + '.pck')
+        write_pack(target,header,entries,f)
+        if song == 'base': continue
+        assert len(entries) == (4 if song=='boss' else 2), song
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        filename = f'{song}-{digest[:12]}.pck'
+        target.replace(site / filename)
+        manifest[song] = [filename,(site / filename).stat().st_size,digest]
+(site/'base.pck').replace(source)
+page = re.sub(r'"index.pck":\d+',f'"index.pck":{source.stat().st_size}',page)
+html.write_text(page.replace('const chapterFiles = {};','const chapterFiles = '+json.dumps(manifest)+';'))
+credits = site / 'credits'
+credits.mkdir(exist_ok=True)
+root = Path(__file__).resolve().parents[1]
+shutil.copy(root/'NeonDrift/web/credits/index.html',credits)
+for path in (root/'许可').iterdir():
+    if path.suffix=='.txt':
+        shutil.copy(path, credits / ('Sound-Credits.txt' if path.name=='音效署名.txt' else path.name))
+shutil.copy(root/'NeonDrift/assets/fonts/NotoSansSC-OFL.txt',credits)
+print('Base:',source.stat().st_size, 'Races:', len(manifest))

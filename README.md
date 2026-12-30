@@ -1,11 +1,37 @@
 # 霓驰 NEON DRIFT
 
-[打开桌面键鼠试玩](https://ct-yx.github.io/neon-drift/)
+[进入网页版](https://ct-yx.github.io/neon-drift/) · [B 站 UP 主盒子姬的原视频与置顶评论](https://www.bilibili.com/video/BV1K5Sgz7Ef6/?#reply324341901969) · [署名与许可](https://ct-yx.github.io/neon-drift/credits/)
 
-原始工程由盒子姬公开分享。这个仓库提供网页版试玩包和部署流程。[署名与许可](https://ct-yx.github.io/neon-drift/credits/)
+网页版改动源码公开，允许按 [PolyForm Noncommercial 1.0.0](LICENSE) 非商业使用。该协议仅适用于 ct-yx 有权授权的新增和修改代码。商业使用这部分代码需要另行授权。原工程、配乐、语音、字体、引擎与其他第三方内容保留各自授权。
 
-## 发布
+## 操作
 
-将 Web 导出内容压缩为 `neon-drift-web.zip`，作为 Release 附件上传。运行「发布试玩版」工作流时填写对应的 Release 标签。ZIP 根目录包含 `index.html` 和其他 Web 导出文件。
+首次根据设备选择触屏或键鼠，已连接的手柄优先。设置里可选择自动、键鼠、触屏或手柄。自动模式跟随当前输入。
 
-也可上传分卷 `neon-drift-web.zip.part-*` 和校验文件 `neon-drift-web.zip.sha256`。工作流按文件名顺序拼接分卷，并验证合并后的 ZIP。
+| 操作 | 键鼠 | 手机横屏 | Xbox / PlayStation |
+|---|---|---|---|
+| 转向 | A / D | 左右箭头 | 左摇杆或方向键 |
+| 加速 | W | 按住油门 | RT / R2 |
+| 氮气 | 空格 | 按住油门上滑 | X / □ |
+| 制动 | S | 刹车 | LT / L2 |
+| 暂停 | Esc | 右上角 | Start / Options |
+
+对手难度默认中档。弱档对手车速较低，落后时较容易追回。强档提高车速，取消按玩家速度调整的追赶和让速。中、强档减少语音选路指令。
+
+首次进入菜单时自动测试渲染清晰度。普通屏幕以 45 FPS 为目标，高刷新率优先尝试 120 FPS。目标用于选档，实际帧率随场景和设备而变。手动清晰度优先。
+
+## 构建与发布
+
+本仓库提供网页版改动文件。由上方原视频置顶评论取得原工程，在含有 NeonDrift 与许可目录的工程根目录合并本仓库文件。保留原工程的其他文件和资源。使用 Godot 4.7.1 及对应 Web 导出模板。
+
+```sh
+mkdir -p Build/Web
+godot --headless --path NeonDrift --editor --import
+godot --headless --path NeonDrift --export-release Web "$PWD/Build/Web/index.html"
+python3 tools/split_web.py Build/Web
+python3 -m http.server 8776 --bind 127.0.0.1 --directory Build/Web
+```
+
+访问 http://127.0.0.1:8776/ 。分包脚本只对全新导出运行一次。基础包保留共用模型、纹理、音效、对白及菜单音乐。九个赛段按需加载配乐和可视化数据，终章包含结尾，无尽模式共用逐风外环包。部署使用 HTTPS。
+
+将 Web 目录内容压缩为 `neon-drift-web.zip` 上传至 Release，再运行「发布试玩版」工作流并选择标签。也支持按字典序拼接的 `neon-drift-web.zip.part-*` 和校验文件 `neon-drift-web.zip.sha256`。
