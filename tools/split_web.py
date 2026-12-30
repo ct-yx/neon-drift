@@ -64,7 +64,28 @@ with source.open('rb') as f:
         manifest[song] = [filename,(site / filename).stat().st_size,digest]
 (site/'base.pck').replace(source)
 page = re.sub(r'"index.pck":\d+',f'"index.pck":{source.stat().st_size}',page)
-html.write_text(page.replace('const chapterFiles = {};','const chapterFiles = '+json.dumps(manifest)+';'))
+boot = {}
+for filename in ('index.pck', 'index.wasm'):
+    target = site / filename
+    digest = hashlib.sha256()
+    blocks = []
+    with target.open('rb') as f:
+        while chunk := f.read(4 * 1024 * 1024):
+            digest.update(chunk)
+            blocks.append(hashlib.sha256(chunk).hexdigest())
+    boot[filename] = [filename, target.stat().st_size, digest.hexdigest(), blocks]
+
+# Intercept the engine preloader only, leaving other fetches and browser APIs alone.
+loader = site / 'index.js'
+js = loader.read_text()
+hook = 'return fetch(file).then(function (response) {'
+assert js.count(hook) == 1, 'Review the Godot Web preloader after upgrading'
+js = js.replace(hook, 'if (window.neonBoot && (file === "index.pck" || file === "index.wasm")) return window.neonBoot(file, tracker[file], raw);\n\t\t' + hook)
+loader.write_text(js)
+version = hashlib.sha256(loader.read_bytes()).hexdigest()[:12]
+page = page.replace('src="index.js"', f'src="index.js?v={version}"')
+page = page.replace('const chapterFiles = {};','const chapterFiles = '+json.dumps(manifest)+';')
+html.write_text(page.replace('const bootFiles = {};','const bootFiles = '+json.dumps(boot)+';'))
 credits = site / 'credits'
 credits.mkdir(exist_ok=True)
 root = Path(__file__).resolve().parents[1]

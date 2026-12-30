@@ -178,7 +178,9 @@
 
         function showDownloadProgress(current, total) {
             const isStarting = total > 0 && current >= total;
-            const message = isStarting ? '下载完成，正在启动游戏…' : '正在下载游戏资源…';
+            const message = isStarting ? '正在校验并启动游戏…'
+                : readingLocal.size && !downloading.size ? '正在读取本地缓存…'
+                : readingLocal.size ? '正在读取缓存并下载更新…' : '正在下载游戏资源…';
             if (phase.textContent !== message) phase.textContent = message;
 
             if (total <= 0) {
@@ -196,6 +198,102 @@
         }
 
         const chapterFiles = {};
+        const bootFiles = {};
+        const readingLocal = new Set();
+        const downloading = new Set();
+        const cacheKey = ([file,,hash]) => new URL(file + '?sha256=' + hash, document.baseURI).href;
+
+        // The save database is separate. Only prune versions of our own game files.
+        async function openResourceCache() {
+            try {
+                const scope = new URL('.', document.baseURI).pathname;
+                const cache = await caches.open('neon-drift-resources:' + scope);
+                const keep = new Set([...Object.values(bootFiles), ...Object.values(chapterFiles)].map(cacheKey));
+                const keys = await cache.keys();
+                await Promise.all(keys.filter(key => !keep.has(key.url)).map(key => cache.delete(key)));
+                return cache;
+            } catch {
+                return null;
+            }
+        }
+        const resourceCache = openResourceCache();
+
+        async function readPack(response, size, digest, update, signal) {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const reader = response.body.getReader();
+            const data = new Uint8Array(size);
+            let offset = 0;
+            try {
+                while (true) {
+                    const {done, value} = await reader.read();
+                    signal?.throwIfAborted();
+                    if (done) break;
+                    data.set(value, offset);
+                    offset += value.length;
+                    update(offset);
+                }
+            } finally {
+                reader.releaseLock();
+            }
+            if (offset !== size) throw new Error('资源包不完整');
+            // Check large startup files in blocks to avoid a second 230 MiB allocation.
+            const hashes = Array.isArray(digest) ? digest : [digest];
+            const step = Array.isArray(digest) ? 4194304 : size;
+            for (let i = 0; i < hashes.length; i++) {
+                signal?.throwIfAborted();
+                const part = data.subarray(i * step, (i + 1) * step);
+                const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', part));
+                if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== hashes[i])
+                    throw new Error('资源校验失败');
+            }
+            return data;
+        }
+
+        async function loadResource(entry, progress, signal) {
+            const [file, size, hash, blocks] = entry;
+            const key = cacheKey(entry);
+            const cache = await resourceCache;
+            const cached = cache && await cache.match(key).catch(() => null);
+            if (cached) {
+                try {
+                    return await readPack(cached, size, blocks || hash, n => progress(n, true), signal);
+                } catch (error) {
+                    if (signal?.aborted) throw error;
+                    await cache.delete(key).catch(() => {});
+                }
+            }
+            progress(0, false);
+            const response = await fetch(key, {signal, cache: 'no-store'});
+            const data = await readPack(response, size, blocks || hash, n => progress(n, false), signal);
+            signal?.throwIfAborted();
+            if (cache) {
+                // Feed Cache Storage bounded chunks instead of cloning the entire main pack.
+                let offset = 0;
+                const stream = new ReadableStream({
+                    pull(controller) {
+                        if (offset >= size) return controller.close();
+                        controller.enqueue(data.subarray(offset, offset + 1048576));
+                        offset += 1048576;
+                    }
+                });
+                await cache.put(key, new Response(stream)).catch(() => {});
+            }
+            return data;
+        }
+
+        // Hook only Godot's two boot files. Keep its progress tracking and retry policy.
+        window.neonBoot = async (file, status, raw) => {
+            const entry = bootFiles[file];
+            status.total = entry[1];
+            const data = await loadResource(entry, (n, local) => {
+                (local ? readingLocal : downloading).add(file);
+                (local ? downloading : readingLocal).delete(file);
+                status.loaded = n;
+            });
+            status.done = true;
+            return raw ? new Response(data, {headers:{'Content-Type':'application/wasm'}}) : data.buffer;
+        };
+
         window.hasRacePacks = Object.keys(chapterFiles).length > 0;
         const panel = document.getElementById('chapter');
         const title = document.getElementById('chapter-title');
@@ -207,7 +305,7 @@
         window.racePack = {
             state: 'idle',
             open(song, name) {
-                const [file, size, digest] = chapterFiles[song];
+                const [file, size] = chapterFiles[song];
                 const controller = new AbortController();
                 transfer = controller;
                 this.state = 'loading';
@@ -219,23 +317,11 @@
                 bar.value = 0;
                 const timer = setTimeout(() => controller.abort(), 90000);
                 const download = async () => {
-                    const response = await fetch(file, {signal:controller.signal});
-                    if (!response.ok) throw new Error('HTTP ' + response.status);
-                    const reader = response.body.getReader();
-                    const bytes = new Uint8Array(size);
-                    let offset = 0;
-                    while (true) {
-                        const {done,value} = await reader.read();
+                    const bytes = await loadResource(chapterFiles[song], (n, local) => {
                         if (transfer !== controller) return;
-                        if (done) break;
-                        bytes.set(value,offset);
-                        offset += value.length;
-                        bar.value = offset;
-                        title.textContent = name + ' · ' + Math.floor(offset * 100 / size) + '%';
-                    }
-                    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
-                    if (offset !== size || Array.from(hash, b=>b.toString(16).padStart(2,'0')).join('') !== digest)
-                        throw new Error('章节资源校验失败');
+                        bar.value = n;
+                        title.textContent = (local ? '读取本地缓存 · ' : '下载 · ') + name + ' · ' + Math.floor(n * 100 / size) + '%';
+                    }, controller.signal);
                     if (transfer !== controller) return;
                     engine.copyToFS('/' + file,bytes);
                     this.path = '/' + file;
