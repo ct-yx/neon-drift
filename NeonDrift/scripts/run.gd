@@ -678,6 +678,7 @@ func reset_run(continuing:=false) -> void:
 	pilot.basis = road.center.basis
 	camera.hyper = 0.
 	camera.sprint = 0.
+	camera.nitro_zoom = 0.
 	camera.wind = 0.
 	camera.height = 0.
 	camera.drift = 0.
@@ -1178,6 +1179,7 @@ func _drive(dt: float) -> void:
 	if fifth: eclipse.pilot_x = pilot.lateral
 	var steer := _autopilot() if demo else Input.get_axis("left_bank","right_bank")
 	if fifth and eclipse.age<eclipse.INTRO: steer = 0.
+	var starting := start_boost>0.
 	_engine(dt)
 	elapsed += dt
 	var turn:float = road.course.turn_at(distance,pilot.lateral)/Track.MAX_CURVATURE
@@ -1258,7 +1260,7 @@ func _drive(dt: float) -> void:
 	# Draw the hull at the height used by contact checks in this very tick.
 	pilot.position=road.course.frame(distance,pilot.lateral).origin-road.center.origin+pilot.basis.y*(pilot.deck+pilot.air)
 	camera.wind = move_toward(camera.wind,1. if traffic.drafting and speed>30. else 0.,dt*9.)
-	camera.update_speed(speed,dt,manual,throttle and arcade.flow_left>0.,throttle and arcade.strip_time>0.)
+	camera.update_speed(speed,dt,manual,throttle and arcade.flow_left>0.,throttle and arcade.strip_time>0.,manual and not starting)
 	road.asphalt.set_shader_parameter("laser",traffic.projection)
 	road.asphalt.set_shader_parameter("rhythm",1.-fposmod(traffic.beat,1.) if traffic.act==2 else 0.)
 	road.asphalt.set_shader_parameter("preview",clampf(speed*.79,90.,205.))
