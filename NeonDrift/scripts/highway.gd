@@ -283,12 +283,13 @@ func _publish_road() -> void:
 		for j in COUNT:
 			span_routes[j].x = 1. if course.split(base+j*Track.SEGMENT) else 0.
 	_publish_ribbon()
+	var events=get_parent().events
+	var overlook:=(course.city==0 and base<5050.) or course.finale(base)>-1400.
 	for j in COUNT:
 		var tile := tiles[j]
 		var station := base+j*Track.SEGMENT
 		var feature := course.kind(station)
 		var void_span:=course.open_gap(station)
-		var overlook:=(course.city==0 and base<5050.) or course.finale(base)>-1400.
 		tile.deck.visible = (j<16 or overlook) and not void_span
 		tile.siding.visible = (j<13 or (overlook and j<20)) and not void_span
 		tile.ribs.visible = feature==Track.TUNNEL and j<12
@@ -306,15 +307,16 @@ func _publish_road() -> void:
 				var pane:=course.divided(station) and course.freight and absf(station+25.-(course.fork+course.merge)*.5)<100.
 				var side:=1. if k==2 else -1.
 				tile.wings[k].material_override=skylight if pane and side==course.express else null
-		if course.custom_span(station): tile.detail.hide()
+		if tile.detail.visible and course.custom_span(station): tile.detail.hide()
 		# Keep the flight path of supply ships clear of overhead gantries.
-		var events=get_parent().events
-		if events:
+		if tile.detail.visible and events:
 			for stop in events.schedule:
 				if stop.kind==events.DROP and station>stop.start-240. and station<stop.end()+160.:
 					tile.detail.hide()
+					break
 				if stop.kind in [events.GRID,events.PULSE] and station>stop.start-450. and station<stop.end()+80.:
 					tile.detail.hide()
+					break
 		if feature == Track.TUNNEL:
 			tile.siding.mesh = _span_mesh(props.tunnel,j,1.)
 		elif feature == Track.BRIDGE:
