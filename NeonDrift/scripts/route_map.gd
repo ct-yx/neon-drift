@@ -97,3 +97,16 @@ func paint(hud:Control, game) -> void:
 	var side := dir.orthogonal()*10.
 	hud.draw_circle(here,13.,INK,true,-1.,true)
 	hud.draw_colored_polygon(PackedVector2Array([here+dir*15.,here-dir*9.+side,here-dir*9.-side]),CYAN)
+
+	# Read the same start and finish as the race bar, including connector stages.
+	var caption := "%.1f km" % (s/1000.)
+	if is_finite(finish):
+		caption = "%d%%" % floori(game.story.progress(s)*100.)
+	elif game.boss():
+		return # The final duel has no distance-based finish.
+	var font:Font = game.ui.lean
+	var pos := CENTER+Vector2(RADIUS+18.,12.)
+	var width := font.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,36).x
+	hud.draw_rect(Rect2(pos-Vector2(10.,37.),Vector2(width+24.,49.)),INK)
+	hud.draw_line(pos+Vector2(-10.,-37.),pos+Vector2(-10.,12.),CYAN,3.)
+	hud.draw_string(font,pos,caption,HORIZONTAL_ALIGNMENT_LEFT,-1,36,Color.WHITE)
