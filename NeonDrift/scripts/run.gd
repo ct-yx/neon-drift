@@ -81,6 +81,7 @@ const RandomDriver = preload("res://scripts/random_driver.gd")
 var observer:RandomDriver
 var film_auto := false
 var pad := false
+var rewind := preload("res://scripts/rewind.gd").new()
 var controls := preload("res://scripts/driving_controls.gd").new()
 var video: VideoStreamPlayer
 var check_id := ""
@@ -382,6 +383,10 @@ func route_input(event: InputEvent) -> void:
 	var button := event is InputEventJoypadButton
 	if event is InputEventKey and event.echo: return
 	var press := event.is_pressed() and not move
+	if key and press and not demo and phase in [Phase.RUNNING,Phase.CRASH] and not ui.gallery.opened:
+		if event.physical_keycode==KEY_R or event.keycode==KEY_R:
+			rewind.restore(self)
+			return
 	if phase==Phase.INTRO:
 		if press and (key or button or event is InputEventMouseButton): _finish_intro()
 		return
@@ -623,6 +628,7 @@ func _sound(kind: StringName, source: StringName, s: float, x: float, value: flo
 		Audio.on_event(kind,source,s,x,value,style,pilot.thrown.z if source==&"kill" else pilot.graze_side)
 
 func reset_run(continuing:=false) -> void:
+	rewind.clear()
 	if not continuing: Audio.clear_scene()
 	flight.reset()
 	eclipse.reset()
@@ -978,6 +984,7 @@ func _physics_process(dt: float) -> void:
 		Phase.ENDING: _ending(dt)
 		Phase.ATTRACT,Phase.RUNNING:
 			var start := Time.get_ticks_usec() if check_id=="profile" else 0
+			if phase==Phase.RUNNING and not demo and not observer: rewind.capture(self,dt)
 			if morning: _cruise(dt,true)
 			else: _drive(dt)
 			if start: drive_usec += Time.get_ticks_usec()-start

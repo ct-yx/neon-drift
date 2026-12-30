@@ -494,6 +494,7 @@ func _help() -> void:
 	_base(backdrop,890.)
 	draw_rect(Rect2(0,0,1920,1080),Color(DARK,.27))
 	_header("操作说明")
+	if not game.controls.touch and not game.pad: _txt("R   回溯 3 秒",915,235,27,C,face,1.)
 	_bar(134,292,823,575,Color(DARK,.83),22.)
 	_bar(981,292,817,575,Color(DARK,.85),22.)
 	_txt("驾驶操作",195,354,26,C,face)
@@ -629,6 +630,10 @@ func _radio_caption() -> void:
 
 func _draw() -> void:
 	draw_set_transform(Vector2.ZERO,0.,size/SCREEN)
+	if game.rewind.feedback>0. and game.phase==game.Phase.RUNNING:
+		var a:float = smoothstep(0.,.25,game.rewind.feedback)
+		_bar(808,175,304,59,Color(DARK,.76*a),14.)
+		_txt("◀◀   -%.1f s"%game.rewind.seconds_back,960,216,34,Color(C,a),lean,.5)
 	if gallery.opened:
 		gallery.draw(self)
 		return
