@@ -132,7 +132,7 @@ func _ready() -> void:
 	_bind("restart",[KEY_R],JOY_BUTTON_A)
 	_bind("exit_run",[KEY_Q],-1)
 	_bind("pause_run",[KEY_ESCAPE],JOY_BUTTON_START)
-	_bind("screen_mode",[KEY_F11],JOY_BUTTON_BACK)
+	_bind("screen_mode",[KEY_F11],-1 if OS.has_feature("web") else JOY_BUTTON_BACK)
 	get_window().close_requested.connect(_close)
 	hud.connect_game(self)
 	ui.setup(self)

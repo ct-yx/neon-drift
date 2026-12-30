@@ -266,6 +266,20 @@
         });
         // Request during the key gesture, even if the canvas has lost focus.
         // Keep loading panels and touch controls in the fullscreen document.
+        // Leave browser emergency exit and all other shortcuts untouched.
+        document.addEventListener('fullscreenchange', async () => {
+            if (!navigator.keyboard?.lock) return;
+            if (!document.fullscreenElement) {
+                navigator.keyboard.unlock();
+                return;
+            }
+            try {
+                await navigator.keyboard.lock(['Escape']);
+                if (!document.fullscreenElement) navigator.keyboard.unlock();
+            } catch (error) {
+                console.warn('浏览器保留了 Esc 全屏快捷键', error);
+            }
+        });
         window.neonFullscreen = async enabled => {
             try {
                 if (enabled && !document.fullscreenElement) await document.documentElement.requestFullscreen();
@@ -279,7 +293,9 @@
             if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !document.fullscreenEnabled) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            if (!event.repeat) window.neonFullscreen(!document.fullscreenElement);
+            if (event.repeat) return;
+            if (panel.hidden) document.getElementById('canvas').focus();
+            window.neonFullscreen(!document.fullscreenElement);
         }, true);
         async function startGame() {
             try {
