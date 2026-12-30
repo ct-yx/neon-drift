@@ -1366,7 +1366,7 @@ func _river(s:float,old:float) -> void:
 			route=-1 if heard.has(&"book_l") else 1
 			id=&"bluff_r" if route<0 else &"bluff_l"
 		# He has gone against her all night, so she stops calling the side and follows his line.
-		if (not g.demo and g.profile.settings.difficulty>0) or (defiance>=5 and g.arcade.shields>1): id=&"your_call"
+		if defiance>=5 and g.arcade.shields>1: id=&"your_call"
 		if say(id):
 			_light_courier(route)
 			if id in [&"bluff_l",&"bluff_r"]: bluff=-route

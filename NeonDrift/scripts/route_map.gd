@@ -61,23 +61,15 @@ func paint(hud:Control, game) -> void:
 		_build(road,first,last,local)
 	var ink := Color(.018,.022,.09,.71)
 	var cyan := Color("55faff")
-	hud.draw_rect(AREA,Color(ink,.32))
-	for x in [-1,1]:
-		for y in [-1,1]:
-			var corner := AREA.get_center()+AREA.size*Vector2(x,y)*.5
-			hud.draw_polyline(PackedVector2Array([corner-Vector2(0,18*y),corner,corner-Vector2(18*x,0)]),Color(cyan,.67),2.,true)
-	for i in range(1,12):
-		var tick := AREA.position+Vector2(0,AREA.size.y*i/12.)
-		hud.draw_line(tick,tick+Vector2(9 if i%3==0 else 4,0),Color(cyan,.5),1.6,true)
-	hud.draw_polyline(path,Color(ink,.64),9.,true)
-	hud.draw_polyline(path,Color("c3c9ed"),3.5,true)
+	hud.draw_rect(AREA,ink)
+	hud.draw_polyline(path,Color("928abc"),5.,true)
 	var n := clampi(floori((s-start)/step),0,path.size()-1)
 	if n>0: hud.draw_polyline(path.slice(0,n+1),cyan,5.,true)
 	for p in forks:
 		hud.draw_arc(p,8.,0.,TAU,12,Color("ffc45c"),3.,true)
 	if not local: hud.draw_line(path[-1]-Vector2(12,0),path[-1]+Vector2(12,0),Color.WHITE,5.)
 	for car in game.traffic.rivals:
-		if car.live and car.active and car.s>=start and car.s<=end:
+		if car.live and car.s>=start and car.s<=end:
 			hud.draw_circle(_point(car.s)+Vector2(car.x*.8,0.),6.,Color("ff598f"))
 	var here := _point(s)
 	var dir := (_point(s+step)-_point(s-step)).normalized()

@@ -347,10 +347,7 @@ func _choice(i: int, cn: String, en: String, horizontal:=false) -> void:
 	var h := r.size.y
 	var mid := y+h*.5
 	if not horizontal and page in [&"menu",&"pause"]:
-		if q>.02:
-			_fade(x,x+w,y+4.,y+h-4.,Color(C,.17*q),Color(C,0.))
-			_glowline(x,y+h-4.,w*.53,Color(C,.52*q))
-			_bar(x+2.,mid-16.,14.,31.,Color(C,q),8.)
+		if q>.02: _bar(x+2.,mid-16.,17.,31.,Color(C,q),10.)
 		_txt(cn,x+34.,mid+12.,34,W.lerp(C,q),face)
 		return
 	var fill := Color(.053,.037,.16,.87).lerp(C,q)
@@ -436,35 +433,29 @@ func _pause() -> void:
 
 func _settings() -> void:
 	_base(backdrop,740.)
-	_txt("设置",131,210,78,W,display)
-	_glowline(149,229,135,P)
-	_txt("S Y S T E M   /   0 1",1090,205,21,Color(C,.8),lean,1.)
+	_header("设置")
 	for i in _settings_count():
 		var row := _region(i)
 		var y := row.position.y-(84.-row.size.y)*.5
 		var q := 1.-minf(1.,absf(slide-i))
-		var ink := Color("95dcea").lerp(C,q)
+		var ink := M.lerp(C,q)
 		var val := _setting(i)
-		_fade(136,1146,row.position.y,row.end.y,Color(C,.035+.12*q),Color(C,.02))
-		_line(136,row.end.y,1146,row.end.y,Color(C,.12+.26*q),1.5)
-		if q>.05: _bar(138,y+26,9,32,Color(C,q),4.)
+		_bar(136,row.position.y,1010,row.size.y,Color(.07,.046,.18,.93).lerp(Color(.075,.204,.32,.94),q),19.)
+		_bar(136,row.position.y,25,row.size.y,Color(ink,.47+.53*q),19.)
 		_txt(OPT[i],196+15.*q,y+53.,31,W,face)
 		if i<3:
-			_line(526,y+42,991,y+42,Color(M,.26),4.)
+			_bar(526,y+38,465,10,Color("443858"),3.)
 			var filled := val*4.65
-			if val>0: _line(526,y+42,526+filled,y+42,ink,4.)
-			draw_circle(Vector2(526+filled,y+42),14.,Color(C,.18))
-			draw_circle(Vector2(526+filled,y+42),8.,W)
+			if val>0: _bar(526,y+38,filled,10,ink,3.)
+			_bar(517+filled,y+21,23,44,W,10.)
 			_txt("%d%%"%val,1089,y+53,29,ink,lean,1.)
 		else:
 			var names: Array = CHOICES[i-3]
 			var span := 588./names.size()
 			for j in names.size():
 				var x := 510.+span*j
-				if val==j:
-					_bar(x,y+20,span-7.,45,Color(C,.14+.11*q),8.)
-					_line(x,y+65,x+span-15.,y+65,C,2.5)
-				_txt(names[j],x+span*.5-5.,y+52,25,C if val==j else Color(W,.74),face,.5)
+				_bar(x,y+15,span-7.,55,ink if val==j else DARK,11.)
+				_txt(names[j],x+span*.5-5.,y+52,25,DARK if val==j else W,face,.5)
 	if game.web_display:
 		var display = game.web_display
 		var status := "目标 %d FPS  ·  3D %d%%"%[display.target,roundi(display.scale*100.)]
