@@ -9,10 +9,11 @@ const PAUSE := Rect2(1690, 125, 166, 135)
 const TOUCH_KEYS := ["按住油门", "按住刹车", "左右方向键", "转弯时自动", "油门上滑", "双击同向", "右上角 / 设置", "结算时点重来"]
 const PS_KEYS := ["R2  /  ×", "L2  /  ○", "左摇杆  /  十字键", "转弯时自动", "点按 □", "方向 + R1", "OPTIONS / SHARE", "×   ·   选中重试"]
 const PS_BUTTONS := {"A":"×", "B":"○", "X":"□", "Y":"△", "START":"OPTIONS"}
-const DARK := Color(.032, .023, .11, .64)
+const VIOLET := Color("bd70ff")
 const CYAN := Color("58f7ff")
 const PINK := Color("ff578e")
 var game
+var guide := preload("res://scripts/control_guide.gd").new()
 var touch := false
 var playstation := false
 var mode := -1
@@ -25,6 +26,7 @@ var _menu_finger := -1
 
 func setup(run) -> void:
 	game = run
+	process_mode = PROCESS_MODE_ALWAYS
 	mouse_filter = MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	Input.emulate_mouse_from_touch = false
@@ -64,6 +66,7 @@ func configure(value: int) -> void:
 		_pad_id = -1
 		_use_pad(pads[0])
 	else: _select(_mobile,false)
+	if game.ui.page!=&"": guide.present(self)
 
 func _select(is_touch: bool, pad: bool) -> void:
 	if mode>0:
@@ -80,6 +83,7 @@ func _select(is_touch: bool, pad: bool) -> void:
 func _connection_changed(device: int, connected: bool) -> void:
 	if connected or device != _pad_id: return
 	_pad_id = -1
+	if guide.active=="pad": guide.close(self)
 	if game.pad:
 		_lost_focus()
 		_select(_mobile, false)
@@ -94,7 +98,7 @@ func _lost_focus() -> void:
 func _phase_changed(phase: int) -> void:
 	_menu_finger = -1
 	if phase not in [game.Phase.COUNTDOWN, game.Phase.RUNNING]: release_all()
-	visible = not game.demo and phase in [game.Phase.COUNTDOWN, game.Phase.RUNNING, game.Phase.ENDING]
+	visible = guide.active!="" or (not game.demo and phase in [game.Phase.COUNTDOWN, game.Phase.RUNNING, game.Phase.ENDING])
 	queue_redraw()
 
 func release_all() -> void:
@@ -106,9 +110,15 @@ func release_all() -> void:
 	game.ui.drag = -1
 	queue_redraw()
 
+func _input(event:InputEvent) -> void:
+	if guide.active!="":
+		get_viewport().set_input_as_handled()
+		guide.handle(self,event)
+
 func handle(event: InputEvent) -> bool:
 	if event is InputEventScreenTouch or event is InputEventScreenDrag:
 		_select(true, false)
+		if guide.present(self): return true
 		if visible:
 			_drive_touch(event)
 		else:
@@ -116,8 +126,10 @@ func handle(event: InputEvent) -> bool:
 		return true
 	if event is InputEventJoypadButton and event.pressed:
 		_use_pad(event.device)
+		if guide.present(self): return true
 	elif event is InputEventJoypadMotion and absf(event.axis_value) > .45:
 		_use_pad(event.device)
+		if guide.present(self): return true
 	elif event is InputEventMouseMotion and (not _fingers.is_empty() or _menu_finger>=0):
 		# Web can emit mouse motion just before the matching touch drag.
 		return true
@@ -199,52 +211,119 @@ func _drive_touch(event: InputEvent) -> void:
 		_action(action, true)
 	queue_redraw()
 
-# Thin luminous edges retain road visibility. The rectangular hit zones stay generous.
-func _dial(center:Vector2, radius:float, color:Color, down:bool) -> void:
-	draw_circle(center,radius,Color(.025,.041,.12,.4),true,-1.,true)
-	draw_circle(center,radius,Color(color,.25 if down else .055),true,-1.,true)
-	draw_arc(center,radius-6.,0.,TAU,72,Color(color,.31),1.6,true)
-	for sign_y in [-1,1]:
-		var a:float = sign_y*PI*.5
-		if down:
-			for width in [24.,13.,7.]:
-				draw_arc(center,radius,a-1.37,a+1.37,40,Color(color,.14),width,true)
-		draw_arc(center,radius,a-1.2,a+1.2,40,Color(color,1. if down else .73),4. if down else 2.5,true)
-		for j in [-1,0,1]:
-			var v := Vector2.from_angle(a+j*.105)
-			draw_line(center+v*(radius-13.),center+v*(radius-6.),Color(color,.8),2.,true)
+# Local artwork coordinates are independent of the rectangular touch targets.
+func _at(rect:Rect2, mirror:=1.) -> void:
+	var scale := size / SCREEN
+	var center := rect.get_center() if guide.preview==Vector2.ZERO else guide.preview
+	var zoom := 1. if guide.preview==Vector2.ZERO else .56
+	draw_set_transform(center*scale,0.,scale*Vector2(mirror,1.)*zoom)
 
-func _chevron(center:Vector2, forward:Vector2, length:float, ink:Color, width:float) -> void:
-	var wing := forward.orthogonal()*length
-	var tail := center-forward*length*.38
-	var points := PackedVector2Array([tail-wing,center+forward*length*.38,tail+wing])
-	draw_polyline(points,Color(ink,.14),width+9.,true)
-	draw_polyline(points,ink,width,true)
+func _light(a:Vector2,b:Vector2,tint:Color,width:=3.) -> void:
+	draw_line(a,b,Color(tint,.09),width+15.,true)
+	draw_line(a,b,Color(tint,.24),width+6.,true)
+	draw_line(a,b,tint,width,true)
+	draw_line(a,b,Color(Color.WHITE,.84),1.4,true)
 
-func _label(text: String, center: Vector2, px: int, ink: Color) -> void:
-	draw_string(game.ui.face, center + Vector2(-125, px * .35), text, HORIZONTAL_ALIGNMENT_CENTER, 250, px, ink)
+func _glass(shape:PackedVector2Array,tint:Color,pressed:bool) -> void:
+	var colors := PackedColorArray()
+	var inset := PackedVector2Array()
+	for p in shape:
+		var light := clampf(.12-p.y*.0009+(.26 if pressed else 0.),.03,.55)
+		colors.append(Color(Color("04091b").lerp(tint,light),.84 if pressed else .69))
+		inset.append(p*.91)
+	draw_polygon(shape,colors)
+	shape.append(shape[0])
+	inset.append(inset[0])
+	if pressed: draw_polyline(shape,Color(tint,.23),15.,true)
+	draw_polyline(shape,Color(tint,.15),7.,true)
+	draw_polyline(shape,tint,2.3,true)
+	draw_polyline(inset,Color(tint,.4),1.4,true)
+
+func _slash(p:Vector2,ink:Color) -> void:
+	draw_colored_polygon(PackedVector2Array([p,p+Vector2(10,-2),p+Vector2(22,-14),p+Vector2(12,-12)]),ink)
+
+func _steer(rect:Rect2,side:float,down:bool) -> void:
+	_at(rect,-side)
+	_glass(PackedVector2Array([Vector2(-104,8),Vector2(-58,-53),Vector2(94,-86),
+		Vector2(38,-5),Vector2(78,76),Vector2(-55,62)]),CYAN,down)
+	_light(Vector2(-94,-4),Vector2(-58,-53),CYAN)
+	_light(Vector2(-58,-53),Vector2(21,-70),CYAN)
+	_light(Vector2(-35,64),Vector2(66,75),CYAN)
+	for i in 3: _slash(Vector2(20+i*18,-73-i*4),CYAN)
+	for i in 2:
+		var c := Vector2(-18+i*28-(7 if down else 0),0)
+		var ink := Color.WHITE if i==0 else CYAN
+		var arrow := PackedVector2Array([c+Vector2(8,-33),c+Vector2(27,-33),c+Vector2(-4,0),
+			c+Vector2(27,33),c+Vector2(8,33),c+Vector2(-24,0)])
+		draw_polyline(arrow,Color(CYAN,.2),10.,true)
+		draw_colored_polygon(arrow,ink)
+		arrow.append(arrow[0])
+		draw_polyline(arrow,ink,1.4,true)
+
+func _brake(down:bool) -> void:
+	_at(BRAKE)
+	_glass(PackedVector2Array([Vector2(-88,69),Vector2(-49,-51),Vector2(15,-51),
+		Vector2(34,-64),Vector2(81,-64),Vector2(89,-54),Vector2(72,2),Vector2(76,25),
+		Vector2(29,69)]),PINK,down)
+	_light(Vector2(-60,-16),Vector2(-49,-51),PINK,6.)
+	_light(Vector2(-49,-51),Vector2(-21,-51),PINK)
+	for i in 3: _slash(Vector2(1+i*13,65),PINK)
+	var hub := Vector2(3,5)
+	draw_circle(hub,42.,Color(PINK,.22))
+	draw_arc(hub,31.,0.,TAU,48,Color("fff1fb"),14.,true)
+	draw_circle(hub,12.,Color.WHITE,true,-1.,true)
+	for i in 8: draw_circle(hub+Vector2.from_angle(i*PI/4.)*31.,3.5,Color("a11856"),true,-1.,true)
+	for angle in [0.,PI]:
+		draw_arc(hub,41. if down else 47.,angle-.68,angle+.68,20,Color("ffcae9"),8.,true)
+
+func _gas(down:bool) -> void:
+	_at(GAS)
+	var tone := VIOLET if _boosting else CYAN
+	_glass(PackedVector2Array([Vector2(0,-132),Vector2(81,-94),Vector2(119,67),
+		Vector2(82,130),Vector2(51,115),Vector2(-51,115),Vector2(-82,130),
+		Vector2(-119,67),Vector2(-81,-94)]),tone,down)
+	var phase := fmod(Time.get_ticks_msec()/540.,1.) if down else 0.
+	for side in [-1.,1.]:
+		_light(Vector2(40*side,-113),Vector2(81*side,-94),tone)
+		_light(Vector2(81*side,-94),Vector2(91*side,-52),tone)
+		_light(Vector2(119*side,67),Vector2(82*side,130),tone)
+		for j in 7:
+			var p := Vector2((105-j*4)*side,55-j*17)
+			var lit := j<3 or (down and j<=phase*8.) or _boosting
+			draw_colored_polygon(PackedVector2Array([p,p+Vector2(-11*side,-7),p+Vector2(-14*side,-19),p+Vector2(-3*side,-12)]),Color(tone,1. if lit else .32))
+	for i in 3:
+		var color:Color = [VIOLET,Color("4c9bff"),CYAN][i]
+		var pulse := .5-.5*cos(phase*TAU) if down else 0.
+		var y := -91.+i*45.-pulse*9.
+		var chevron := PackedVector2Array([Vector2(-54,y+38),Vector2(0,y),Vector2(54,y+38),
+			Vector2(54,y+55),Vector2(0,y+19),Vector2(-54,y+55)])
+		var highlight := color.lightened(.48+pulse*.26)
+		draw_polyline(chevron,Color(color,.12),21.,true)
+		draw_polyline(chevron,Color(color,.32),8.,true)
+		draw_polygon(chevron,PackedColorArray([color,highlight,color,color.darkened(.22),color,color.darkened(.22)]))
+		draw_polyline(chevron.slice(0,3),Color.WHITE,2.8 if down else 1.6,true)
+		var tip := Vector2((i-1)*29,59)
+		var length := (38. if i==1 else 25.)+(20. if _boosting else 0.)
+		draw_colored_polygon(PackedVector2Array([tip,tip+Vector2(4,7),tip+Vector2(0,length),tip+Vector2(-4,7)]),tone)
+
+func _process(_delta:float) -> void:
+	if visible and touch and _fingers.find_key(&"gas")!=null: queue_redraw()
+
+func _pause_icon() -> void:
+	_at(PAUSE)
+	_glass(PackedVector2Array([Vector2(-67,45),Vector2(-28,-45),Vector2(67,-45),Vector2(28,45)]),CYAN,false)
+	_light(Vector2(-66,45),Vector2(-38,-22),CYAN)
+	for i in 3: _slash(Vector2(-33+i*14,-38),CYAN)
+	for x in [-12,12]: draw_line(Vector2(x,-18),Vector2(x,18),Color.WHITE,10.,true)
 
 func _draw() -> void:
+	if guide.active!="":
+		guide.paint(self)
+		return
 	if not touch: return
-	draw_set_transform(Vector2.ZERO, 0., size / SCREEN)
 	var held := _fingers.values()
-	for side in [-1, 1]:
-		var pos := (LEFT if side<0 else RIGHT).get_center()
-		var down := held.has(&"left_bank" if side<0 else &"right_bank")
-		_dial(pos,85.,CYAN,down)
-		_chevron(pos,Vector2(side,0),32.,Color.WHITE if down else Color("bcfcff"),10.)
-	var brake := BRAKE.get_center()
-	_dial(brake,77.,PINK,held.has(&"brake"))
-	_label("刹车",brake,36,Color("ffd2e2"))
-	var gas := GAS.get_center()
-	var tone := Color("78ffb9") if _boosting else CYAN
-	_dial(gas,111.,tone,held.has(&"gas"))
-	for i in 2:
-		_chevron(gas+Vector2(0,-65+i*19),Vector2.UP,24.,Color(tone,1. if i else .53),5.)
-	_label("上滑氮气",gas+Vector2(0,-10),27,tone)
-	_label("油门",gas+Vector2(0,40),42,Color.WHITE)
-	if game.phase == game.Phase.RUNNING:
-		var pause := PAUSE.get_center()
-		_dial(pause,53.,CYAN,false)
-		for x in [-12,12]:
-			draw_line(pause+Vector2(x,-17),pause+Vector2(x,17),Color.WHITE,8.,true)
+	_steer(LEFT,-1.,held.has(&"left_bank"))
+	_steer(RIGHT,1.,held.has(&"right_bank"))
+	_brake(held.has(&"brake"))
+	_gas(held.has(&"gas"))
+	if game.phase==game.Phase.RUNNING: _pause_icon()

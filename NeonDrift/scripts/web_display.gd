@@ -12,6 +12,8 @@ var refresh := 60
 var target := 60
 var scale := 1.
 var testing := false
+var measured := 0
+var _rates := {}
 
 var _active := false
 var _quality := 1
@@ -47,7 +49,7 @@ func _recalibrate() -> void:
 	if not _active: return
 	var browser_rate = JavaScriptBridge.eval("window.neonDriftRefreshRate || 60")
 	refresh = 120 if float(browser_rate) >= 112. else 60
-	var new_key := "v2-%dx%d-%d-%d-%d" % [window.size.x, window.size.y, refresh, fps_option, _quality]
+	var new_key := "v3-%dx%d-%d-%d-%d" % [window.size.x, window.size.y, refresh, fps_option, _quality]
 	if _key == new_key: return
 	_key = new_key
 	_options = [120, 60, 45] if refresh == 120 else [45]
@@ -55,6 +57,7 @@ func _recalibrate() -> void:
 		_options.clear()
 		_options.append(mini(FPS[fps_option], refresh))
 	target = _options[0]
+	measured = 0
 	testing = false
 	if scale_option != 0:
 		_apply_scale(MANUAL_SCALES[scale_option])
@@ -63,12 +66,14 @@ func _recalibrate() -> void:
 	var cache := ConfigFile.new()
 	if cache.load(PATH) == OK and cache.has_section_key("tests", _key):
 		var saved = cache.get_value("tests", _key)
-		if saved is Vector2i and _options.has(saved.x) and saved.y in range(SCALES.size()):
+		if saved is Vector3i and _options.has(saved.x) and saved.y in range(SCALES.size()):
 			target = saved.x
+			measured = saved.z
 			_apply_scale(SCALES[saved.y])
 			return
 
 	testing = true
+	_rates.clear()
 	_results.clear()
 	_scale_index = 0
 	_trial()
@@ -90,7 +95,7 @@ func tick(sample_scene: bool) -> void:
 	var interval := (now-_previous)/1000000.
 	var first := _previous == 0
 	_previous = now
-	if not sample_scene or _document.hidden:
+	if not sample_scene or _document.hidden or interval>.5:
 		_warmup = .25
 		_samples.clear()
 		_elapsed = 0.
@@ -105,6 +110,7 @@ func tick(sample_scene: bool) -> void:
 
 	_samples.sort()
 	var fps := _samples.size()/_elapsed
+	_rates[scale] = roundi(fps)
 	var p90 := _samples[ceili(_samples.size()*.9)-1]
 	for goal in _options:
 		if not _results.has(goal) and fps >= (45. if goal==45 else goal*.94) and p90 <= 1.25/goal:
@@ -123,10 +129,17 @@ func _finish() -> void:
 			target = goal
 			selected = _results[goal]
 			break
+	measured = _rates[selected]
 	_apply_scale(selected)
 	testing = false
 	var cache := ConfigFile.new()
 	cache.load(PATH)
-	cache.set_value("tests", _key, Vector2i(target, SCALES.find(scale)))
-	cache.save(PATH)
+	cache.set_value("tests", _key, Vector3i(target,SCALES.find(scale),measured))
+	if cache.save(PATH)==OK: preload("res://scripts/profile.gd").sync_web()
 	print("WEB DISPLAY ", target, " FPS @ ", roundi(scale*100.), "% ", window.size)
+
+func status() -> String:
+	if testing: return "正在测试画质…  %d%%"%roundi(scale*100.)
+	var label := "目标 %d FPS  ·  3D %d%%"%[target,roundi(scale*100.)]
+	if measured>0: label += "  ·  测试 %d FPS"%measured
+	return label

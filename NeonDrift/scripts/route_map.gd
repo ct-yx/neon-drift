@@ -1,78 +1,99 @@
 extends RefCounted
-# Sample a private road buffer so previewing distant turns never advances gameplay RNG.
 const Track = preload("res://scripts/track.gd")
-const AREA := Rect2(63,212,222,360)
-var key := []
+const CENTER := Vector2(162,162)
+const RADIUS := 134.
+const BEHIND := 300.
+const AHEAD := 1000.
+const STEP := 4.*Track.STEP
+const SCALE := (RADIUS-23.)*2./(BEHIND+AHEAD)
+const MAX_ZOOM := 1.35
+const CYAN := Color("65efff")
+const INK := Color(.014,.025,.065,.58)
+
 var path := PackedVector2Array()
-var forks := PackedVector2Array()
+var forks := PackedFloat32Array()
 var start := 0.
 var end := 0.
-var step := 0.
+var origin := Vector2.ZERO
+var zoom := 1.
+var view_start := 0.
+var view_end := 0.
 
-func _build(course:Track, first:float, last:float, local:bool) -> void:
-	start = first
-	end = last
-	var count := 120 if local else 480
-	step = (end-start)/count
-	var sampler := Track.new()
-	sampler.story = course.story
-	sampler.link = course.link
-	sampler.set_city(course.city)
-	sampler.reset(course.seed_value, start)
-	var bounds := Rect2()
-	var previous := false
-	var fork_indices := []
-	path.resize(count+1)
-	forks.clear()
-	for i in count+1:
-		var station := start+i*step
-		var at := roundi(station/Track.STEP)
-		if at>sampler.tail:
-			sampler.anchor = sampler.tail
-			sampler._fill()
-		var idx := posmod(at,Track.SIZE)
-		path[i] = Vector2(sampler.points_x[idx],sampler.points_z[idx])
-		bounds = Rect2(path[i],Vector2.ZERO) if i==0 else bounds.expand(path[i])
-		var fork := course.split(station)
-		if fork and not previous: fork_indices.append(i)
-		previous = fork
-	# Exaggerate lateral displacement on long, nearly straight highways.
-	var scale := (AREA.size-Vector2(46,54))/bounds.size.max(Vector2.ONE)
-	scale.x = minf(scale.x,scale.y*(2. if local else 15.))
-	for i in path.size():
-		path[i] = AREA.get_center()+(path[i]-bounds.get_center())*scale
-	for i in fork_indices: forks.append(path[i])
+# Keep the part already driven as the highway recycles its buffer. Sample the
+# same centerline the race uses, at equal scale in both directions.
+func _update(road:Track,s:float,finish:float) -> void:
+	var first := floorf((s-BEHIND)/STEP)*STEP
+	if path.is_empty() or first>end or s<start:
+		zoom = 1.
+		path.clear()
+		forks.clear()
+		start = minf(floorf(s/STEP)*STEP,finish)
+		end = start-STEP
+	if first>start and first<=end:
+		path = path.slice(roundi((first-start)/STEP))
+		start = first
+	while not forks.is_empty() and forks[0]<start: forks.remove_at(0)
+	var last := minf(ceilf((s+AHEAD)/STEP)*STEP,finish)
+	while end+STEP<=last:
+		end += STEP
+		var i := posmod(roundi(end/Track.STEP),Track.SIZE)
+		path.append(Vector2(road.points_x[i],road.points_z[i]))
+		if road.split(end) and not road.split(end-STEP): forks.append(end)
 
-func _point(s:float) -> Vector2:
-	var t := clampf((s-start)/step,0.,path.size()-1.)
-	var i := mini(floori(t),path.size()-2)
+# Measure changes of direction, not lateral distance. A diagonal straight
+# therefore stays zoomed out. Look ahead and ease out more slowly after bends.
+func _zoom_to_road(s:float,dt:float) -> void:
+	var curve := 0.
+	for i in 4:
+		var at := s+i*80.
+		var incoming := _sample(at)-_sample(at-80.)
+		var outgoing := _sample(at+80.)-_sample(at)
+		if incoming.length_squared()<25. or outgoing.length_squared()<25.: continue
+		var turn := absf(incoming.angle_to(outgoing))
+		curve = maxf(curve,turn*(1.-.18*i))
+	var target := lerpf(1.,MAX_ZOOM,smoothstep(.035,.21,curve))
+	var speed := 3.8 if target>zoom else 1.8
+	zoom = lerpf(zoom,target,1.-exp(-speed*dt))
+	view_start = maxf(start,s-BEHIND/zoom)
+	view_end = minf(end,s+AHEAD/zoom)
+	origin = _sample((view_start+view_end)*.5)
+
+func _sample(s:float) -> Vector2:
+	var t := clampf((s-start)/STEP,0.,path.size()-1.)
+	var i := floori(t)
+	if i>=path.size()-1: return path[-1]
 	return path[i].lerp(path[i+1],t-i)
 
+func _point(s:float) -> Vector2:
+	return CENTER+(_sample(s)-origin)*SCALE*zoom
+
 func paint(hud:Control, game) -> void:
-	var road:Track = game.road.course
-	var local:bool = not game.story.active or game.boss()
 	var s:float = game.distance
-	var first:float = maxf(0.,floorf(s/100.)*100.-300.) if local else game.story.offset
-	if not local and road.link<0 and road.city==0: first = Track.Book.START
-	var last:float = first+1300. if local else game.story.offset+Track.Book.FINISH
-	var route := [first,last,road.city,road.link,road.seed_value,road.story]
-	if key!=route:
-		key = route
-		_build(road,first,last,local)
-	var ink := Color(.018,.022,.09,.71)
-	var cyan := Color("55faff")
-	hud.draw_rect(AREA,ink)
-	hud.draw_polyline(path,Color("928abc"),5.,true)
-	var n := clampi(floori((s-start)/step),0,path.size()-1)
-	if n>0: hud.draw_polyline(path.slice(0,n+1),cyan,5.,true)
-	for p in forks:
-		hud.draw_arc(p,8.,0.,TAU,12,Color("ffc45c"),3.,true)
-	if not local: hud.draw_line(path[-1]-Vector2(12,0),path[-1]+Vector2(12,0),Color.WHITE,5.)
-	for car in game.traffic.rivals:
-		if car.live and car.s>=start and car.s<=end:
-			hud.draw_circle(_point(car.s)+Vector2(car.x*.8,0.),6.,Color("ff598f"))
+	var finish:float = game.story.offset+Track.Book.FINISH if game.story.active and not game.boss() else INF
+	_update(game.road.course,s,finish)
+	_zoom_to_road(s,hud.get_process_delta_time())
+	hud.draw_circle(CENTER,RADIUS,INK,true,-1.,true)
+	hud.draw_arc(CENTER,RADIUS,0.,TAU,96,Color(CYAN,.67),2.,true)
+	var lo := floori((view_start-start)/STEP)
+	var hi := ceili((view_end-start)/STEP)
+	var scale := SCALE*zoom
+	var line := Transform2D(0.,Vector2.ONE*scale,0.,CENTER-origin*scale)*path.slice(lo,hi+1)
+	line[0] = _point(view_start)
+	line[-1] = _point(view_end)
+	if line.size()>1: hud.draw_polyline(line,Color("f2f6ff"),4.,true)
+	var n := clampi(floori((s-start)/STEP)-lo,0,line.size()-1)
+	if n>0: hud.draw_polyline(line.slice(0,n+1),Color("5799ac"),4.,true)
+	for at in forks:
+		if at>=view_start and at<=view_end: hud.draw_circle(_point(at),5.,Color("ffcf76"),true,-1.,true)
+	if view_end>=finish: hud.draw_line(line[-1]-Vector2(9,0),line[-1]+Vector2(9,0),Color.WHITE,4.)
 	var here := _point(s)
-	var dir := (_point(s+step)-_point(s-step)).normalized()
+	for car in game.traffic.rivals:
+		if car.live and car.active and car.s>=view_start and car.s<=view_end:
+			var dot := _point(car.s)
+			if dot.distance_to(here)<16.: dot.x += 16. if car.x>=0. else -16.
+			hud.draw_circle(dot,5.,Color("ff5267"),true,-1.,true)
+	var dir := (_point(s+STEP)-_point(s-STEP)).normalized()
+	if dir.is_zero_approx(): dir = Vector2.UP
 	var side := dir.orthogonal()*10.
-	hud.draw_circle(here,16.,ink)
-	hud.draw_colored_polygon(PackedVector2Array([here+dir*15.,here-dir*9.+side,here-dir*9.-side]),cyan)
+	hud.draw_circle(here,13.,INK,true,-1.,true)
+	hud.draw_colored_polygon(PackedVector2Array([here+dir*15.,here-dir*9.+side,here-dir*9.-side]),CYAN)

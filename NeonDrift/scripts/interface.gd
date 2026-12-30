@@ -176,7 +176,7 @@ func _accept() -> void:
 		&"standings": game.continue_stage()
 		&"menu":
 			match index:
-				0: open(&"chapters")
+				0: open(&"chapters",maxi(0,game.profile.resume_race()))
 				1: open(&"help")
 				2: open(&"settings")
 				3:
@@ -458,9 +458,8 @@ func _settings() -> void:
 				_txt(names[j],x+span*.5-5.,y+52,25,DARK if val==j else W,face,.5)
 	if game.web_display:
 		var display = game.web_display
-		var status := "目标 %d FPS  ·  3D %d%%"%[display.target,roundi(display.scale*100.)]
-		if display.testing:
-			status = "恢复游戏后测试" if game.phase==game.Phase.PAUSED else "正在测试画质…"
+		var status:String = display.status()
+		if display.testing and game.phase==game.Phase.PAUSED: status = "恢复游戏后测试"
 		_txt(status,1138,976,22,M,face,1.)
 	_back_button()
 
@@ -642,7 +641,7 @@ func _draw() -> void:
 				_txt("点击跳过" if game.controls.touch else "任意键跳过",1816,994,23,Color(W,alpha),face,1.)
 		&"menu":
 			_menu()
-			if game.web_display and game.web_display.testing: _txt("正在测试画质…",1816,1008,23,M,face,1.)
+			if game.web_display and game.web_display.testing: _txt(game.web_display.status(),1816,1008,23,M,face,1.)
 		&"chapters": _chapters()
 		&"grid": _arrival()
 		&"cross": _crossing()
@@ -779,6 +778,12 @@ func _chapters() -> void:
 	draw_rect(Rect2(0,0,1920,1080),Color(DARK,.42))
 	_header("章节选择")
 	var profile=game.profile
+	if OS.has_feature("web") and not OS.is_userfs_persistent():
+		_txt("浏览器未开启存储，进度仅本次有效",1365,213,24,P,face,1.)
+	elif not profile.save_ok:
+		_txt("存档写入失败",1365,213,24,P,face,1.)
+	elif profile.resume_race()>=0:
+		_txt("继续第 %02d 关  ·  从本段起点恢复"%(profile.resume_race()+1),1365,213,24,C,face,1.)
 	_txt("已解锁",1560,213,24,M,face,1.)
 	_txt("%02d / 09"%profile.unlocked_races,1778,215,42,C,lean,1.)
 	for i in 9:
@@ -815,7 +820,8 @@ func _chapters() -> void:
 			_txt(Book.timecode(best.time),x+174,y+153,20,W,lean)
 			_txt("%d km/h"%best.peak_kmh if best.has("peak_kmh") else "—",x+293,y+153,18,M,lean)
 			_txt("%08d"%best.points,x+493,y+153,19,ink,lean,1.)
-			if i==8 and profile.cleared: _txt("已通关",x+487,y+43,20,ink,face,1.)
+			if i==8 and profile.cleared and i!=profile.resume_race(): _txt("已通关",x+487,y+43,20,ink,face,1.)
+		if i==profile.resume_race(): _txt("继续",x+487,y+43,22,C,face,1.)
 		if active and available: _arrow(x+464,y+81,ink,.88)
 	_back_button()
 

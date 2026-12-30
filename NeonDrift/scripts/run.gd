@@ -531,6 +531,7 @@ func home() -> void:
 	ui.open(&"menu")
 	if web_display and check_id.is_empty(): web_display.start()
 	if not encore.active: Audio.music(&"menu")
+	controls.guide.present(controls)
 
 func start_run() -> void:
 	if not story.active and not await ensure_race(1): return
@@ -705,6 +706,7 @@ func begin_story(which: int, auto:=false, from_station:=0.,layout:=-1) -> void:
 	attempts = 0
 	tower.new_flight()
 	story.begin(which,auto,from_station)
+	story.resume_or_save(self)
 	start_run()
 
 func spotlight(race:int,auto:=false,full:=false) -> void:
@@ -737,6 +739,7 @@ func begin_express(which:int,auto:=false,from_station:=.01) -> void:
 	story.begin(which,auto,from_station)
 	story.preview_link=true
 	story.enter(which,true)
+	story.resume_or_save(self)
 	start_run()
 
 func _stage_music(lead:float) -> void:

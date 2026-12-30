@@ -56,6 +56,7 @@ func connect_game(run: Node3D) -> void:
 	stats.event.connect(_feedback)
 
 func reset_feedback() -> void:
+	route_map.path.clear()
 	pickup_until=-INF
 	rear_strength=Vector2.ZERO
 	note_stamp = -5.
@@ -236,9 +237,9 @@ func _night() -> void:
 	var tone:Color=n.Route.TINT[n.race]
 	if n.mode==5 and n.echo.second>=0.:
 		var lap:float=(n.echo.distance-n.Route.ECHO_MID)/n.Route.REPEAT
-		_rail(126.,164.,206.,n.progress,WHITE)
-		_rail(126.,192.,206.,lap,PINK)
-	elif n.progress>0.: _rail(70.,155.,201.,n.progress,WHITE if n.lit else tone)
+		_rail(59.,316.,206.,n.progress,WHITE)
+		_rail(59.,344.,206.,lap,PINK)
+	elif n.progress>0.: _rail(62.,316.,201.,n.progress,WHITE if n.lit else tone)
 
 func _rail(x:float,y:float,width:float,level:float,ink:Color) -> void:
 	_slash(x-2.,y+2.,width+4.,11.,4.,Color(.016,.009,.06,.58))

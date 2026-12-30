@@ -11,6 +11,17 @@ var voice_tries := 0
 var listening_date: Dictionary = {}
 var missed_dawn := preload("res://scripts/missed_dawn.gd").new()
 var previous_run := {}
+var journey := {}
+
+func resume_race() -> int:
+	return int(journey.get("race",-1))
+
+static func sync_web() -> void:
+	# The Web template mounts user:// on IndexedDB. Request a flush after
+	# committing the final file name, instead of relying on a page exit event.
+	if OS.has_feature("web") and OS.is_userfs_persistent():
+		JavaScriptBridge.force_fs_sync()
+
 var drive_lines := {}
 var outer_draws := {}
 var outer_takes := {}
@@ -126,6 +137,12 @@ func load_data() -> void:
 		if not link_records[i].is_empty(): unlocked_races=maxi(unlocked_races,i*2+3)
 	if cleared: unlocked_races=9
 	unlocked=maxi(unlocked,(unlocked_races+1)/2)
+	journey = {}
+	var saved = data.get("journey")
+	if saved is Dictionary and saved.get("rows") is Array and saved.get("places") is Array:
+		var race := int(_number(saved,"race",-1,8))
+		if race>=0 and race<unlocked_races and saved.rows.size()<=4 and saved.places.size()<=8:
+			journey = saved
 	missed_dawn.read(data.get("missed_dawn") if cleared else null)
 	previous_run = preload("res://scripts/last_trip.gd").read(data.get("previous_run")) if cleared else {}
 	outer_draws.clear()
@@ -206,7 +223,7 @@ func save() -> bool:
 	var tmp := path+".tmp"
 	var f := FileAccess.open(tmp,FileAccess.WRITE)
 	if not f: return false
-	f.store_string(JSON.stringify({"version":1,"high_score":high,"best_distance":farthest,
+	f.store_string(JSON.stringify({"version":1,"journey":journey,"high_score":high,"best_distance":farthest,
 		"longest_time":longest,"runs":runs,"settings":settings,"voice_rounds":voice_tries,"chapters":sprint_records,
 		"long_chapters":long_records,"long_links":long_links,"long_best":long_best,"long_time":long_time,
 		"unlocked_races":unlocked_races,"night_chapters":records,"night_links":link_records,"night_best":story_best,"night_time":story_fastest,
@@ -224,6 +241,7 @@ func save() -> bool:
 	if not _read(path).is_empty():
 		if DirAccess.copy_absolute(base,base+".bak")!=OK: return false
 	save_ok = DirAccess.rename_absolute(base+".tmp",base)==OK
+	if save_ok: sync_web()
 	return save_ok
 
 func finish(points: int, meters: float, seconds: float) -> bool:
