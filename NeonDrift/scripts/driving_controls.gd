@@ -118,7 +118,10 @@ func handle(event: InputEvent) -> bool:
 		_use_pad(event.device)
 	elif event is InputEventJoypadMotion and absf(event.axis_value) > .45:
 		_use_pad(event.device)
-	elif event is InputEventKey or event is InputEventMouseButton or (event is InputEventMouseMotion and event.relative.length() > 2.):
+	elif event is InputEventMouseMotion and (not _fingers.is_empty() or _menu_finger>=0):
+		# Web can emit mouse motion just before the matching touch drag.
+		return true
+	elif event is InputEventKey or event is InputEventMouseButton or (event is InputEventMouseMotion and not touch and event.relative.length() > 2.):
 		_select(false, false)
 	return false
 
