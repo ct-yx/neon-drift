@@ -265,7 +265,6 @@ func can_react() -> bool:
 func say(id:StringName, interrupt:=false, playback:=false, reaction:=false) -> bool:
 	if not playback and g and not g.demo:
 		if g.controls.touch and id in [&"start_key",&"mic_key",&"fight_key",&"drift_key"]: return false
-		if g.profile.settings.difficulty>0 and id in [&"left",&"left_short",&"right",&"right_short",&"take_one",&"take_start",&"count_four"]: return false
 	if not playback and not _position_matches(id): return false
 	if not interrupt and (Audio.radio_left>0. or quiet>0.) and not (reaction and can_react()): return false
 	if not Audio.sounds.has(id): return false
@@ -917,7 +916,7 @@ func _plaza(s:float,old:float,dt:float) -> void:
 	if RECORDING and attempts==0 and heard.has(&"radio_01") and plan==NONE and not heard.has(&"take_start") and g.speed>60.:
 		if not unloading and (g.demo or s>5800.) and (6730.-s)/g.speed>2.85 and not _approaching_event(3.) and damage_age>1.5:
 			say(&"take_start")
-	if (g.demo or g.profile.settings.difficulty==0) and plan==NONE and s>=6730. and (eta<=8.9 or s>=7050.) and (eta>4.15 or (supplies.enabled and eta>1.84)):
+	if plan==NONE and s>=6730. and (eta<=8.9 or s>=7050.) and (eta>4.15 or (supplies.enabled and eta>1.84)):
 		var gold:bool = a.shields>=2
 		var guide:=&"gold" if gold else &"blue"
 		if g.road.course.atrium and not introduced.has(g.events.PLAZA):
