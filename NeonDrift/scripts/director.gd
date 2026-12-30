@@ -708,11 +708,10 @@ func nearest(s: float) -> Actor:
 				first = e
 	return first
 
-# Each pilot drives its own line and boosts. On a race stage the gap to the
-# player also sets the pace: a trailing pilot hunts the player down, a
-# pilot far ahead eases off so the player can still catch the field.
+# Only the easy field adjusts its speed to the player.
 func _rival_step(e:Actor,x:float,dt:float) -> void:
 	var i:=e.grid
+	var expert:=difficulty==2
 	var gap:=e.s-prev_s
 	var bend:=route.route_bend(e.s+maxf(38.,e.pace*.65))/Track.MAX_CURVATURE
 	var load:=minf(1.,absf(bend))
@@ -722,9 +721,13 @@ func _rival_step(e:Actor,x:float,dt:float) -> void:
 	e.gate_left=maxf(0.,e.gate_left-dt)
 	e.boost_left=maxf(0.,e.boost_left-dt)
 	e.recharge=maxf(0.,e.recharge-dt)
-	if e.recharge<=0. and e.gate_left<=0. and (load<.26 or i==1 and load<.53):
+	var ready:=e.recharge<=0. and e.gate_left<=0.
+	if expert and ready:
+		# Save the charge for a clear exit instead of spending it under FLOW.
+		ready=e.flow_left<=0. and e.strip_left<=0. and absf(route.route_bend(e.s+maxf(150.,e.pace*1.3)))<Track.MAX_CURVATURE*.55
+	if ready and (load<.26 or i==1 and load<.53):
 		e.boost_left=2.35 if specialist else 1.8
-		e.recharge=float(RECHARGE[i])+e.boost_left
+		e.recharge=float(RECHARGE[i])*(.65 if expert else 1.)+e.boost_left
 	if e.gate_left>0.: desired=maxf(desired,Arcade.GATE_SPEED)
 	if e.boost_left>0.: desired=float(NITRO[i])-load*28.
 	var goal:=clampf(float(GRID_X[i])*.66+bend*4.6,-8.35,8.35)
@@ -762,12 +765,11 @@ func _rival_step(e:Actor,x:float,dt:float) -> void:
 	if e.flow_left>0.: desired=maxf(desired,Arcade.FLOW_SPEED*float(STRIP_PACE[i])-load*30.)
 	if e.strip_left>0.: desired=maxf(desired,Arcade.STRIP_SPEED*float(STRIP_PACE[i]))
 	else: desired+=5.*sin(race_clock*(.21+.05*i)+i*1.7)
-	# Difficulty changes the pace even when the player is out of sight.
-	desired *= float([.88, 1., 1.07][difficulty])
-	var adjusted := _catch_up(e,gap,desired)
-	# Limit both rubber-banding and deliberate slowing. Strong races are unassisted.
-	var weight := float([.55,.2,0.][difficulty]) if gap>0. else float([.08,.2,0.][difficulty])
-	desired += clampf((adjusted-desired)*weight,-16.,6.)
+	if difficulty==0:
+		desired+=clampf((_catch_up(e,gap,desired)-desired)*.2,-16.,6.)
+	elif expert:
+		# Keep individual pilot differences and respect the player's boost ceiling.
+		desired=minf(Arcade.STRIP_BOOST_SPEED,desired*1.48)
 	# Leave the grid in lane, then choose a line through pickups and traffic.
 	# Leave the practice cells for the player even after a late launch.
 	var practice:=act==0 and e.s<Track.FAN
@@ -794,7 +796,7 @@ func _rival_step(e:Actor,x:float,dt:float) -> void:
 		for obstacle in actors:
 			if obstacle.grid>=0 or not obstacle.active or e.deck>1.: continue
 			var ahead:=obstacle.s-e.s
-			if ahead< -9. or ahead>maxf(88.,e.pace*.8): continue
+			if ahead< -9. or ahead>maxf(88.,e.pace*(1.15 if expert else .8)): continue
 			if obstacle.kind==&"laser":
 				if obstacle.portal: goal=obstacle.x
 				else:
@@ -815,7 +817,7 @@ func _rival_step(e:Actor,x:float,dt:float) -> void:
 			elif ahead< -9. and ahead> -45. and other.pace>e.pace+3. and absf(other.x-e.x)<3.6:
 				goal=lerpf(goal,other.x,.6*float(AGGRESSION[i]))
 		# Sit in the player's wake, then pull out to pass.
-		if gap< -12. and gap> -75. and absf(e.x-x)<2.2 and absf(e.deck-pilot.deck)<1.5:
+		if difficulty==0 and gap< -12. and gap> -75. and absf(e.x-x)<2.2 and absf(e.deck-pilot.deck)<1.5:
 			desired=maxf(desired,minf(player_speed+6.,CATCH_CAP))
 		if gap<9. and gap> -25. and absf(goal-x)<3.4 and absf(e.deck-pilot.deck)<2.:
 			goal=_pass_lane(e.x,x)
@@ -940,13 +942,15 @@ func _catch_up(e:Actor,gap:float,desired:float) -> float:
 # The strip a rival is riding or lining up for: x = line, y = half width.
 func _strip_line(e:Actor) -> Vector2:
 	if not events or e.deck>=1. or e.air>.3: return Vector2.INF
+	var take:=float(STRIP_TAKE[e.grid])
+	if difficulty==2: take=lerpf(take,1.,.8)
 	if act==3:
 		for pad in events.pads:
 			if pad.x-e.s>150.: break
-			if pad.x+pad.y>e.s and _roll(e,pad.x)<float(STRIP_TAKE[e.grid]): return Vector2(pad.z,pad.w)
+			if pad.x+pad.y>e.s and _roll(e,pad.x)<take: return Vector2(pad.z,pad.w)
 	for ev in (events.schedule if act<0 and express<0 else race_strips):
 		if ev.start-e.s>150. or e.s>=ev.end(): continue
-		if _roll(e,ev.start)>=float(STRIP_TAKE[e.grid]): continue
+		if _roll(e,ev.start)>=take: continue
 		if ev.kind==events.TIDE:
 			var u:=clampf((e.s-ev.start)/ev.length,0.,1.)
 			var ph:float=events.phase if ev==events.active else ev.phase
