@@ -45,6 +45,7 @@ const Profile = preload("res://scripts/profile.gd")
 var profile := Profile.new()
 const WebDisplay := preload("res://scripts/web_display.gd")
 var web_display: WebDisplay
+var fullscreen_callback: JavaScriptObject
 var encore := preload("res://scripts/encore.gd").new()
 var count_ticks := 0
 const START_WINDOW := 18
@@ -171,6 +172,9 @@ func _ready() -> void:
 	if OS.has_feature("web"):
 		web_display = WebDisplay.new()
 		web_display.setup(get_window())
+		fullscreen_callback = JavaScriptBridge.create_callback(_sync_fullscreen)
+		JavaScriptBridge.get_interface("document").addEventListener("fullscreenchange",fullscreen_callback)
+		_sync_fullscreen([])
 	_apply_settings()
 	halo.bind(sky.layers,road,vistas.river)
 	halo.targets.append(night.art.music.synth)
@@ -457,6 +461,10 @@ func tap_direction(side: float) -> void:
 		tap_side = side
 		tap_time = world_time
 
+func _sync_fullscreen(_args:Array) -> void:
+	profile.settings.fullscreen = JavaScriptBridge.get_interface("document").fullscreenElement != null
+	ui.queue_redraw()
+
 func _apply_settings() -> void:
 	traffic.difficulty = profile.settings.difficulty
 	controls.configure(profile.settings.controls)
@@ -464,12 +472,16 @@ func _apply_settings() -> void:
 	Audio.apply_settings(profile.settings)
 	camera.shake_strength = [0.,.52,1.][profile.settings.shake]
 	if web_display: web_display.configure(profile.settings.target_fps,profile.settings.resolution,profile.settings.quality)
-	if DisplayServer.get_name()!="headless":
+	if not web_display and DisplayServer.get_name()!="headless":
 		var requested := Window.MODE_FULLSCREEN if profile.settings.fullscreen else Window.MODE_WINDOWED
 		if get_window().mode!=requested: get_window().mode = requested
 
 func change_option(index: int, value: int) -> void:
 	var key: String = Profile.OPTIONS[index]
+	if web_display and key=="fullscreen":
+		# Only fullscreenchange confirms a successful switch, including Escape.
+		JavaScriptBridge.get_interface("window").neonFullscreen(bool(value))
+		return
 	var previous = profile.settings[key]
 	if key=="voice" and ui.page==&"settings":
 		value = ui.banter.voice_change(self,value)

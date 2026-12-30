@@ -264,6 +264,23 @@
         document.addEventListener('keydown', event => {
             if (!panel.hidden && event.key === 'Escape') window.racePack.close();
         });
+        // Request during the key gesture, even if the canvas has lost focus.
+        // Keep loading panels and touch controls in the fullscreen document.
+        window.neonFullscreen = async enabled => {
+            try {
+                if (enabled && !document.fullscreenElement) await document.documentElement.requestFullscreen();
+                if (!enabled && document.fullscreenElement) await document.exitFullscreen();
+            } catch (error) {
+                console.warn('未能切换全屏', error);
+            }
+        };
+        window.addEventListener('keydown', event => {
+            if (event.key !== 'F11' && event.code !== 'F11') return;
+            if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !document.fullscreenEnabled) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (!event.repeat) window.neonFullscreen(!document.fullscreenElement);
+        }, true);
         async function startGame() {
             try {
                 if (typeof Engine === 'undefined') throw new Error('游戏启动脚本下载失败。');
