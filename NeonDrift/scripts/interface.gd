@@ -157,13 +157,14 @@ func _change(direction: int) -> void:
 	game.change_option(OPTIONS[index],v)
 	Audio.play_once(&"ui_move")
 
+const BOARD_BACK := Rect2(900,862,264,94)
+
 func _back() -> void:
-	if page==&"standings": return
 	Audio.play_once(&"ui_back")
 	match page:
 		&"help": open(&"menu",1)
 		&"chapters": open(&"menu",0)
-		&"retry": game.chapter_select()
+		&"retry",&"standings": game.chapter_select()
 		&"summary": game.home()
 		&"settings": open(&"pause" if game.phase==game.Phase.PAUSED else &"menu",2)
 		&"pause": game.resume_run()
@@ -235,6 +236,9 @@ func _mouse(event: InputEventMouse) -> void:
 		drag = -1
 		return
 	if click and event.button_index==MOUSE_BUTTON_RIGHT:
+		_back()
+		return
+	if page==&"standings" and click and event.button_index==MOUSE_BUTTON_LEFT and BOARD_BACK.has_point(p):
 		_back()
 		return
 	if event is InputEventMouseMotion and drag>=0:
@@ -920,8 +924,15 @@ func _standings() -> void:
 	if st.auto:
 		_txt("自动驾驶    /    下一站    "+next,1790.,927.,31,Color(W,a),face,1.)
 	elif a>0.:
+		var mouse:=get_local_mouse_position()*SCREEN/size.max(Vector2.ONE)
+		var back_hot:bool=not game.pad and BOARD_BACK.has_point(mouse)
+		var back:=BOARD_BACK
+		_bar(back.position.x,back.position.y,back.size.x,back.size.y,Color(C if back_hot else A,a),21.)
+		_bar(back.position.x,back.position.y,7.,back.size.y,Color(C,a),21.)
+		_txt("返回",back.position.x+(97. if game.controls.touch else 44.),922.,31,Color(DARK if back_hot else W,a),face)
+		_txt(game.controls.hint("B","ESC"),back.end.x-38.,917.,22,Color(DARK if back_hot else C,a),lean,1.)
 		var r:=_region(0)
-		var hot:bool=not game.pad and r.has_point(get_local_mouse_position()*SCREEN/size.max(Vector2.ONE))
+		var hot:bool=not game.pad and r.has_point(mouse)
 		var fill:=C.lerp(W,.52 if hot else 0.)
 		_bar(r.position.x,r.position.y,r.size.x,r.size.y,Color(fill,a),21.)
 		_bar(r.position.x,r.position.y,30.,r.size.y,Color(P,a),21.)
