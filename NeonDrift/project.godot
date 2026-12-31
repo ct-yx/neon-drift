@@ -11,6 +11,10 @@ run/max_fps.web=0
 run/auto_accept_quit=true
 config/icon="res://assets/art/icon_256.png"
 
+[audio]
+
+driver/output_latency.web=85
+
 [autoload]
 
 Audio="*res://scripts/audio.gd"
