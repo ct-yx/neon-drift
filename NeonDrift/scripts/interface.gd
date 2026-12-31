@@ -11,9 +11,9 @@ const SCREEN := Vector2(1920,1080)
 const Book = preload("res://scripts/story.gd")
 const ROOT := ["故事模式","操作说明","设置","退出游戏"]
 const BREAK := ["继续疾驰","重新开始","设置","返回主菜单"]
-const OPT := ["主音量","音乐音量","音效音量","语音播报","震屏强度","全屏显示","画质","目标帧率","清晰度","操作方式","对手难度"]
-const OPTIONS := [0,1,2,6,3,4,5,7,8,9,10] # Profile order, including the existing fullscreen shortcut.
-const CHOICES := [["关","开"],["关","中","强"],["窗口","全屏"],["中","高"],["自动","45","60","120"],["自动","70%","85%","100%","125%"],["自动","键鼠","触屏","手柄"],["弱","中","强"]]
+const OPT := ["主音量","音乐音量","音效音量","语音播报","震屏强度","全屏显示","画质","目标帧率","清晰度","操作方式","对手难度","显示帧率"]
+const OPTIONS := [0,1,2,6,3,4,5,7,8,9,10,11] # Profile order, including the existing fullscreen shortcut.
+const CHOICES := [["关","开"],["关","中","强"],["窗口","全屏"],["中","高"],["自动","45","60","120"],["自动","70%","85%","100%","125%"],["自动","键鼠","触屏","手柄"],["弱","中","强"],["关","开"]]
 const VOICE_ROW := 3
 var banter := preload("res://scripts/menu_radio.gd").new()
 const CTRL := ["油门","刹车","转向","漂移","喷氮气","侧移撞击","暂停 / 全屏","重开本局"]
@@ -28,6 +28,15 @@ var slide := 0.
 var gallery:=preload("res://scripts/night_gallery.gd").new()
 var idle := 0.
 var age := 0.
+var last_wheel := -1000
+var closing := 0.
+var preview_flash := 0.
+var changed_at := -1.
+var changed_row := -1
+
+func preview_contact() -> void:
+	if page in [&"menu",&"demo"] and preview_flash<=.08: preview_flash=.42
+
 var axis_latch := Vector2.ZERO
 var repeat_time := 0.
 var drag := -1
@@ -83,6 +92,9 @@ func open(next: StringName, selected := 0) -> void:
 	gallery.opened=false
 	banter.open(self,next)
 	page = next
+	closing = 0.
+	preview_flash = 0.
+	changed_row = -1
 	index = selected
 	slide = index
 	drag = -1
@@ -100,6 +112,12 @@ func step(dt: float) -> void:
 		queue_redraw()
 		return
 	age += dt
+	preview_flash=maxf(0.,preview_flash-dt)
+	if closing>0.:
+		closing-=dt
+		if closing<=0.: open(&"pause" if game.phase==game.Phase.PAUSED else &"menu",2)
+		queue_redraw()
+		return
 	if page in [&"settings",&"pause"] or banter.pending!=&"" or game.profile.missed_dawn.active:
 		banter.step(self,dt)
 	if page==&"menu":
@@ -131,6 +149,7 @@ func _count() -> int:
 
 func _focus(which: int) -> void:
 	if index==which: return
+	if page==&"settings" and abs(which-index)>1: slide=which
 	banter.focus(self,which)
 	index = which
 	Audio.play_once(&"ui_move")
@@ -144,16 +163,23 @@ func _navigate(dx: int, dy: int) -> void:
 		elif index+dy*3 not in range(9): _focus(9)
 		else: _focus(index+dy*3)
 	elif page!=&"help":
-		_focus(posmod(index+(dy if dy!=0 else dx),_count()))
+		if page==&"settings" and game.web_display:
+			const ORDER := [0,1,2,3,9,10,4,5,6,7,8,11,12]
+			_focus(ORDER[posmod(ORDER.find(index)+(dy if dy!=0 else dx),ORDER.size())])
+		else: _focus(posmod(index+(dy if dy!=0 else dx),_count()))
 
 func _setting(row: int) -> int:
 	if row==VOICE_ROW and banter.restore_in>0.: return 0
 	return int(game.profile.settings[game.Profile.OPTIONS[OPTIONS[row]]])
 
-func _change(direction: int) -> void:
+func _change(direction: int, wheel:=false) -> void:
 	var v := _setting(index)
 	if index<3: v += direction*5
+	elif wheel: v = clampi(v+direction,0,CHOICES[index-3].size()-1)
 	else: v = posmod(v+direction,CHOICES[index-3].size())
+	if v==_setting(index): return
+	changed_row=index
+	changed_at=age
 	game.change_option(OPTIONS[index],v)
 	Audio.play_once(&"ui_move")
 
@@ -167,7 +193,7 @@ func _back() -> void:
 		&"chapters": open(&"menu",0)
 		&"retry",&"standings": game.chapter_select()
 		&"summary": game.home()
-		&"settings": open(&"pause" if game.phase==game.Phase.PAUSED else &"menu",2)
+		&"settings": closing=.16
 		&"pause": game.resume_run()
 		&"results": game.home()
 		&"menu": _focus(0)
@@ -221,11 +247,15 @@ func _region(i: int) -> Rect2:
 		&"results",&"retry",&"summary": return Rect2(129+i*470,894,435,93)
 		&"settings":
 			if i<_settings_count():
-				return Rect2(136,245+63*i,1010,59) if game.web_display else Rect2(136,285+90*i,1010,84)
+				if not game.web_display: return Rect2(136,285+90*i,1010,84)
+				if i<4: return Rect2(128,290+88*i,802,82)
+				if i in [9,10]: return Rect2(128,724+88*(i-9),802,82)
+				return Rect2(990,290+101*(5 if i==11 else i-4),802,94)
 	return Rect2(131,927,302,81)
 
 func _set_volume(p: Vector2) -> void:
-	var level := roundi(clampf((p.x-526.)/465.,0.,1.)*100.)
+	var row := _region(drag)
+	var level := roundi(clampf((p.x-row.position.x-236.)/(row.size.x-360.),0.,1.)*100.)
 	if level!=game.profile.settings[game.Profile.OPTIONS[drag]]:
 		game.change_option(drag,level)
 
@@ -253,19 +283,27 @@ func _mouse(event: InputEventMouse) -> void:
 		_focus(i)
 		if not click: return
 		if page==&"settings" and i<_settings_count() and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
-			_change(1 if event.button_index==MOUSE_BUTTON_WHEEL_UP else -1)
+			# A trackpad keeps sending inertial events after the fingers lift.
+			var now := Time.get_ticks_msec()
+			var gap := now-last_wheel
+			last_wheel=now
+			if gap>=155: _change(1 if event.button_index==MOUSE_BUTTON_WHEEL_UP else -1,true)
 		elif event.button_index==MOUSE_BUTTON_LEFT:
-			if page==&"settings" and i<3 and p.x>483.:
+			if page==&"settings" and i<3 and p.x>_region(i).position.x+206.:
 				drag = i
 				_set_volume(p)
-			elif page==&"settings" and i>=3 and i<_settings_count() and p.x>500.:
+			elif page==&"settings" and i>=3 and i<_settings_count() and p.x>_region(i).position.x+215.:
 				var choices: int = CHOICES[i-3].size()
-				game.change_option(OPTIONS[i],clampi(floori((p.x-510.)/(588./choices)),0,choices-1))
+				var row := _region(i)
+				var choice := floori((p.x-row.position.x-216.)/((row.size.x-244.)/choices))
+				changed_row=i
+				changed_at=age
+				game.change_option(OPTIONS[i],clampi(choice,0,choices-1))
 			else: _accept()
 		return
 
 func handle(event: InputEvent) -> void:
-	if banter.walkout>=0.: return
+	if closing>0. or banter.walkout>=0.: return
 	if gallery.handle(self,event):return
 	if event is InputEventMouse:
 		if event is InputEventMouseMotion and event.relative.length()<1.: return
@@ -441,37 +479,56 @@ func _pause() -> void:
 		_txt(lead+Book.DRIVERS[id]+"  %d 米"%roundi(absf(gap)),606,376,24,C,face)
 	for i in 4: _choice(i,"返回追日相册" if gallery.playing and i==3 else BREAK[i],"")
 
+func _setting_group(x:float,y:float,title:String,tag:String,ink:Color) -> void:
+	_bar(x+7,y-25,14,25,ink,7.)
+	_txt(title,x+36,y,29,W,face)
+	_txt(tag,x+788,y,23,ink,lean,1.)
+	_line(x,y+15,x+800,y+15,Color(ink,.52))
+
 func _settings() -> void:
-	_base(backdrop,740.)
-	_header("设置")
+	draw_texture_rect(backdrop,Rect2(Vector2.ZERO,SCREEN),false)
+	draw_rect(Rect2(Vector2.ZERO,SCREEN),Color(DARK,.77))
+	var reveal := smoothstep(0.,.28,age) if closing<=0. else smoothstep(0.,.16,closing)
+	draw_set_transform(Vector2((reveal-1.)*124.,0.)*size/SCREEN,0.,size/SCREEN)
+	_txt("设置",127,166,76,W,display)
+	_mark(341,129)
+	if game.web_display:
+		_setting_group(128,257,"声音","01   AUDIO",C)
+		_setting_group(128,694,"驾驶","02   DRIVE",P)
+		_setting_group(990,257,"画面","03   DISPLAY",C)
+		_txt(game.web_display.status() if not (game.web_display.testing and game.phase==game.Phase.PAUSED) else "恢复游戏后测试",1780,159,24,M,face,1.)
 	for i in _settings_count():
 		var row := _region(i)
-		var y := row.position.y-(84.-row.size.y)*.5
+		var x := row.position.x
+		var y := row.get_center().y
+		var w := row.size.x
 		var q := 1.-minf(1.,absf(slide-i))
-		var ink := M.lerp(C,q)
+		var ink := P if i==9 or i==10 else C
 		var val := _setting(i)
-		_bar(136,row.position.y,1010,row.size.y,Color(.07,.046,.18,.93).lerp(Color(.075,.204,.32,.94),q),19.)
-		_bar(136,row.position.y,25,row.size.y,Color(ink,.47+.53*q),19.)
-		_txt(OPT[i],196+15.*q,y+53.,31,W,face)
+		var pulse := 1.-smoothstep(0.,.24,age-changed_at) if i==changed_row else 0.
+		draw_rect(row,Color(DARK,.78))
+		_fade(x,x+w,row.position.y,row.end.y,Color(ink,.22*q),Color(ink,.02))
+		if q>.01: _bar(x,y-24*q,7.,48*q,ink,2.)
+		_txt(OPT[i],x+26+9*q,y+10,28,W if index==i else M,face)
 		if i<3:
-			_bar(526,y+38,465,10,Color("443858"),3.)
-			var filled := val*4.65
-			if val>0: _bar(526,y+38,filled,10,ink,3.)
-			_bar(517+filled,y+21,23,44,W,10.)
-			_txt("%d%%"%val,1089,y+53,29,ink,lean,1.)
+			var filled := val*(w-360.)*.01
+			_line(x+236,y,x+w-124,y,Color(M,.33),5.)
+			_line(x+236,y,x+236+filled,y,ink,5.)
+			draw_circle(Vector2(x+236+filled,y),15.+q*4.,Color(ink,.22),true,-1.,true)
+			draw_circle(Vector2(x+236+filled,y),8.,W,true,-1.,true)
+			_txt("%d%%"%val,x+w-27,y+11,30,ink,lean,1.)
 		else:
-			var names: Array = CHOICES[i-3]
-			var span := 588./names.size()
+			var names:Array = CHOICES[i-3]
+			var span := (w-244.)/names.size()
 			for j in names.size():
-				var x := 510.+span*j
-				_bar(x,y+15,span-7.,55,ink if val==j else DARK,11.)
-				_txt(names[j],x+span*.5-5.,y+52,25,DARK if val==j else W,face,.5)
-	if game.web_display:
-		var display = game.web_display
-		var status:String = display.status()
-		if display.testing and game.phase==game.Phase.PAUSED: status = "恢复游戏后测试"
-		_txt(status,1138,976,22,M,face,1.)
+				var left := x+216.+span*j
+				if val==j:
+					_bar(left,y-26,span-4.,52,ink.lerp(W,pulse*.55),10.)
+				elif j>0 and j!=val+1: _line(left,y-12,left,y+12,Color(M,.28))
+				_txt(names[j],left+span*.5-2,y+9,24,DARK if val==j else M,face,.5)
 	_back_button()
+	draw_set_transform(Vector2.ZERO,0.,size/SCREEN)
+	if reveal<1.: draw_rect(Rect2(Vector2.ZERO,SCREEN),Color(DARK,1.-reveal))
 
 func _icon(i: int, x: float, y: float) -> void:
 	var shade_color: Color = [P,C,Color("48ffaf"),G,P][i]
@@ -648,6 +705,13 @@ func _draw() -> void:
 		var a:float = smoothstep(0.,.25,game.rewind.feedback)
 		_bar(808,175,304,59,Color(DARK,.76*a),14.)
 		_txt("◀◀   -%.1f s"%game.rewind.seconds_back,960,216,34,Color(C,a),lean,.5)
+	if preview_flash>0. and game.phase==game.Phase.ATTRACT:
+		var red := Color(1.,.025,.12,.48*smoothstep(0.,.42,preview_flash))
+		_fade(0.,220.,0.,1080.,red,Color(red,0.))
+		_fade(1700.,1920.,0.,1080.,Color(red,0.),red)
+		for y in [0.,1080.]:
+			var end := 110. if y==0. else 970.
+			draw_polygon(PackedVector2Array([Vector2(0,y),Vector2(1920,y),Vector2(1920,end),Vector2(0,end)]),PackedColorArray([red,red,Color(red,0.),Color(red,0.)]))
 	if gallery.opened:
 		gallery.draw(self)
 		return

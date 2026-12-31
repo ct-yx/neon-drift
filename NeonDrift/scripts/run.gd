@@ -121,6 +121,12 @@ func ensure_race(race:int, grid:=Callable(), arrival:=true, endless:=false) -> b
 		ui.open(&"")
 		get_window().disable_3d = false
 		_grid_shot(-Book.GRID_SECONDS)
+		if race==4 and not spectrum_ready:
+			await _prime_spectrum()
+			if packs.state=="idle":
+				loading_stage=false
+				chapter_select()
+				return false
 		packs.reveal()
 	var began := Time.get_ticks_msec()
 	while packs.state!="idle":
@@ -200,6 +206,7 @@ func _ready() -> void:
 		restarted.connect(observer.begin_stage.bind(self))
 		arcade.event.connect(observer.event)
 		Audio.cue.connect(observer.cue)
+	Audio.preview_contact.connect(ui.preview_contact)
 	profile.load_data()
 	if OS.has_feature("web"):
 		web_display = WebDisplay.new()
@@ -346,6 +353,43 @@ func _prime_rendering() -> void:
 
 # Draw the first-use effects before the audio clock starts. A single tiny
 # surface per shader is enough to request both WebGL lighting variants.
+var spectrum_ready := false
+
+func _prime_spectrum() -> void:
+	# WebGL specializes each of these materials by local light count.
+	# Reuse one sample per material so instance uniforms stay within WebGL limits.
+	var probes := Node3D.new()
+	camera.add_child(probes)
+	probes.position = Vector3(0.,0.,-3.)
+	var shaders := [preload("res://shaders/night_music.gdshader"),
+		preload("res://shaders/induction.gdshader"),preload("res://shaders/inductor.gdshader"),
+		preload("res://shaders/airliner.gdshader"),preload("res://shaders/delivery.gdshader"),
+		preload("res://shaders/night_shatter.gdshader"),preload("res://shaders/night_fire.gdshader")]
+	for row in shaders.size():
+		var quad := QuadMesh.new()
+		quad.size = Vector2(.15,.15)
+		quad.material = preload("res://scripts/geometry.gd").paint(shaders[row])
+		var probe := MeshInstance3D.new()
+		probe.mesh = quad
+		probe.layers = 1<<19
+		probe.position.x = (row-3)*.2
+		probe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		probes.add_child(probe)
+	for i in 9:
+		if i>0:
+			var light := OmniLight3D.new()
+			light.light_cull_mask = 1<<19
+			light.omni_range = 2.
+			probes.add_child(light)
+		packs.warmup()
+		await RenderingServer.frame_post_draw
+		await get_tree().process_frame
+		if packs.state=="idle":
+			probes.free()
+			return
+	probes.free()
+	spectrum_ready = true
+
 func _prime_web_effects() -> void:
 	var probes := Node3D.new()
 	camera.add_child(probes)
@@ -529,6 +573,7 @@ func _sync_fullscreen(_args:Array) -> void:
 	ui.queue_redraw()
 
 func _apply_settings() -> void:
+	if web_display: JavaScriptBridge.get_interface("window").neonFps(bool(profile.settings.show_fps))
 	traffic.difficulty = profile.settings.difficulty
 	controls.configure(profile.settings.controls)
 	lighting.quality(profile.settings.quality==1)
@@ -592,6 +637,7 @@ func _stop_loops() -> void:
 
 func _enter(next: Phase) -> void:
 	phase = next
+	Audio.attract = phase==Phase.ATTRACT
 	hud.visible = phase in [Phase.RUNNING,Phase.CRASH,Phase.CROSS,Phase.STANDINGS]
 	phase_changed.emit(phase)
 
@@ -712,7 +758,9 @@ func _results() -> void:
 	Audio.music(&"menu")
 
 func _sound(kind: StringName, source: StringName, s: float, x: float, value: float) -> void:
-	if phase==Phase.RUNNING:
+	if phase==Phase.ATTRACT and kind in [&"damage",&"crash",&"scrape"]:
+		ui.preview_contact()
+	elif phase==Phase.RUNNING:
 		if not Audio.voice_enabled and not demo: ui.banter.muted.event(kind,source)
 		tower.event(kind,source,value)
 		if kind==&"flow":Audio.play_once(&"resonate",2.)
@@ -1055,9 +1103,14 @@ func _autopilot() -> float:
 	return clampf((target-pilot.lateral)*.48-pilot.velocity*.023,-1.,1.)
 
 var credit_visible := true
+var fps_update := 0
+
 
 func _process(_delta: float) -> void:
 	if web_display:
+		if profile.settings.show_fps and Time.get_ticks_msec()>=fps_update:
+			fps_update=Time.get_ticks_msec()+400
+			JavaScriptBridge.get_interface("document").getElementById("fps").textContent = "%d FPS"%Engine.get_frames_per_second()
 		var show_credit:bool = not loading_stage and not ui.gallery.opened and ui.page in [&"intro",&"menu"]
 		if show_credit!=credit_visible:
 			credit_visible = show_credit

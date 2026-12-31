@@ -25,35 +25,40 @@
         #canvas:focus { outline: none; }
 
         #loading {
-            position: fixed;
-            inset: 0;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-            gap: 1.25rem;
-            padding: 1rem;
-            background: radial-gradient(ellipse at 50% 30%, #21183c, #090814 72%);
+            position:fixed; inset:0; overflow:hidden; isolation:isolate;
+            background:radial-gradient(ellipse at 50% 51%,#d33e83 0%,#592780 25%,#171440 57%,#07081d 86%);
         }
-
-        #splash {
-            max-width: min(100%, 23rem);
-            max-height: min(38vh, 16rem);
-            object-fit: contain;
+        #horizon {position:absolute; inset:0; pointer-events:none; overflow:hidden}
+        #horizon::before {
+            content:""; position:absolute; left:50%; bottom:39%; transform:translateX(-50%);
+            width:47vmin; aspect-ratio:1; border-radius:50%; background:linear-gradient(#ffed9b,#ff804a 28%,#ff1971 80%);
+            mask-image:linear-gradient(black 36%,transparent 90%), repeating-linear-gradient(black 0 1.25vmin,transparent 1.25vmin 1.8vmin);
         }
-
-        #splash.show-image--false { display: none; }
-        #splash.use-filter--false { image-rendering: pixelated; }
-
-        #loading-panel {
-            box-sizing: border-box;
-            width: min(100%, 28rem);
-            padding: 1rem 1.25rem;
-            border: 1px solid #a596d03d;
-            border-radius: 1.125rem;
-            background: #1e1733;
+        #skyline {position:absolute; inset:0 0 44%; display:flex; align-items:flex-end}
+        #skyline i {flex:1; background:repeating-linear-gradient(0deg,transparent 0 6px,#8367ec44 6px 8px),#100e32;
+            box-shadow:inset 2px 0 #b944a8aa,inset -3px 0 #120c2e; border-top:2px solid #ff71ac}
+        #road {position:absolute; inset:56% 0 0; background:linear-gradient(#361c58,#07071b 85%); perspective:36vh; perspective-origin:50% 0; overflow:hidden}
+        #road::before {
+            content:""; position:absolute; inset:0 -80% -300%; transform-origin:top;
+            background:linear-gradient(90deg,transparent 49%,#ff288c 49% 49.13%,#100c24 49.13% 50.87%,#51eeff 50.87% 51%,transparent 51%),
+                repeating-linear-gradient(90deg,#926efb88 0 1px,transparent 1px 5vw),
+                repeating-linear-gradient(#bc51ff99 0 1px,transparent 1px 7vh);
+            transform:rotateX(62deg); animation:drive .85s linear infinite;
         }
-
+        @keyframes drive {to {background-position:0 0,0 0,0 7vh}}
+        #wordmark {position:absolute; top:39%; left:50%; transform:translate(-50%,-50%) skew(-12deg);
+            text-align:center; font:950 17vmin/1 system-ui; white-space:nowrap; text-shadow:4px 4px #151332,7px 7px #ff2580}
+        #wordmark small {display:block; margin-top:2vmin; letter-spacing:.29em; font:italic 900 4vmin/1 system-ui; color:#7af8ff; text-shadow:2px 3px #161431}
+        #loading-panel {position:absolute; left:50%; transform:translateX(-50%); bottom:9%; width:min(76vw,36rem);
+            text-shadow:0 2px 5px #030114; font-size:clamp(12px,2.1vmin,18px)}
+        #loading::after {content:"";position:absolute;inset:54% 0 0;z-index:0;pointer-events:none;background:linear-gradient(transparent,#050519c9 67%)}
+        #loading-panel,#wordmark {z-index:1}
+        #fps,#sound {position:fixed; z-index:2; right:max(.8rem,env(safe-area-inset-right)); color:#72faff;
+            background:#090924ce; padding:.3em .7em; font:italic 700 clamp(12px,1.9vmin,22px) system-ui; font-variant-numeric:tabular-nums}
+        #fps {top:max(8px,env(safe-area-inset-top));pointer-events:none}
+        #credits:not([hidden]) ~ #fps {top:3rem}
+        #sound {bottom:6%;border:1px solid #59edf5;cursor:pointer}
+        @media(prefers-reduced-motion:reduce) {#road::before {animation:none}}
         .loading-heading {
             display: flex;
             justify-content: space-between;
@@ -64,11 +69,15 @@
         #loading-progress {
             display: block;
             width: 100%;
-            height: 0.75rem;
+            height: .42rem;
             margin: 0.7rem 0 0.35rem;
-            accent-color: #af9bff;
+            accent-color:#4ffaff; appearance:none; border:0; background:#403456; transform:skew(-25deg);
         }
 
+        #loading-progress::-webkit-progress-bar {background:#403456}
+        #loading-progress::-webkit-progress-value {background:linear-gradient(90deg,#ff287f,#977bff,#54fbff)}
+        #speed {float:right; color:#7af8ff; font-variant-numeric:tabular-nums}
+        #chapter-phase {font-size:clamp(13px,2.4vmin,28px); color:#eefaff; font-variant-numeric:tabular-nums}
         #loading-bytes, #failure-details {
             margin: 0;
             color: #cdc4df;
@@ -147,11 +156,14 @@
     $GODOT_HEAD_INCLUDE
 </head>
 <body>
-    <a id="credits" href="credits/" target="_blank" rel="noopener">UP 主 盒子姬 · 署名与许可</a>
+    <a id="credits" href="credits/" target="_blank" rel="noopener">原作：盒子姬 · 修改：ct-yx</a>
+    <output id="fps" hidden aria-live="off"></output>
+    <button id="sound" hidden>点击开启声音</button>
     <canvas id="canvas">此浏览器不支持 Canvas。</canvas>
 
     <main id="loading">
-        <img id="splash" class="$GODOT_SPLASH_CLASSES" src="$GODOT_SPLASH" alt="">
+        <div id="horizon" aria-hidden="true"><div id="skyline"></div><div id="road"></div></div>
+        <div id="wordmark">霓驰<small>NEON DRIFT</small></div>
         <section id="loading-panel" aria-label="游戏加载">
             <div class="loading-heading">
                 <span id="loading-phase" role="status">正在准备下载…</span>
@@ -159,6 +171,7 @@
             </div>
             <div id="loading-transfer">
                 <progress id="loading-progress" aria-label="游戏资源下载进度"></progress>
+                <span id="speed"></span>
                 <p id="loading-bytes" aria-hidden="true"></p>
             </div>
             <p id="failure-details" hidden></p>
@@ -174,9 +187,18 @@
         <div id="chapter-number"></div>
         <h2 id="chapter-title"></h2>
         <div id="chapter-meter" role="progressbar" aria-label="赛道加载进度"></div>
+        <div id="chapter-phase"></div>
         <div id="chapter-error" role="alert"></div>
         <div id="chapter-actions"><button id="retry" hidden>重试</button> <button id="cancel">返回</button></div>
     </div>
+    <script>
+        const skyline = document.getElementById('skyline');
+        for (let i=0; i<62; i++) {
+            const tower = document.createElement('i');
+            tower.style.height = (5 + Math.abs(i-30.5) * (0.5 + 1.6 * Math.sin(i*7.1)**2)) + '%';
+            skyline.append(tower);
+        }
+    </script>
     <script src="$GODOT_URL"></script>
     <script>
         const loading = document.getElementById('loading');
@@ -210,12 +232,37 @@
         }
         requestAnimationFrame(measureRefresh);
 
+        const speed = document.getElementById('speed');
+        const chapterPhase = document.getElementById('chapter-phase');
+        let rateTimer, count=0, lastSample=0;
+        function stopRate() {
+            clearInterval(rateTimer);
+            rateTimer = null;
+            count = 0;
+            speed.textContent = '';
+        }
+        function trackNetwork(n, chapter=false) {
+            count += n;
+            if (rateTimer) return;
+            lastSample = performance.now();
+            rateTimer = setInterval(() => {
+                const now = performance.now();
+                const rate = count / (now-lastSample);
+                const text = rate>=1000 ? (rate/1000).toFixed(2)+' MB/s' : Math.round(rate)+' KB/s';
+                if (chapter) chapterPhase.textContent = '下载资源 · '+text;
+                else speed.textContent = text;
+                count = 0;
+                lastSample = now;
+            },500);
+        }
+
         function formatMiB(size) {
             return (size / (1024 * 1024)).toFixed(1);
         }
 
         function showDownloadProgress(current, total) {
             const isStarting = total > 0 && current >= total;
+            if (isStarting) stopRate();
             const message = isStarting ? '正在校验资源并预载光影，首次启动可能较久…'
                 : readingLocal.size && !downloading.size ? '正在读取本地缓存…'
                 : readingLocal.size ? '正在读取缓存并下载更新…' : '正在下载游戏资源…';
@@ -241,13 +288,27 @@
         const downloading = new Set();
         const cacheKey = ([file,,hash]) => new URL(file + '?sha256=' + hash, document.baseURI).href;
 
+        const blockSize = 4194304;
+        const blockKey = hash => new URL('blocks/' + hash + '.bin', document.baseURI).href;
+        const legacy = new Map();
+
         // The save database is separate. Only prune versions of our own game files.
         async function openResourceCache() {
             try {
                 const scope = new URL('.', document.baseURI).pathname;
                 const cache = await caches.open('neon-drift-resources:' + scope);
                 const keep = new Set([...Object.values(bootFiles), ...Object.values(chapterFiles)].map(cacheKey));
+                for (const entry of Object.values(bootFiles)) {
+                    for (const hash of entry[3]) keep.add(blockKey(hash));
+                }
                 const keys = await cache.keys();
+                for (const key of keys) {
+                    const name = new URL(key.url).pathname.split('/').pop();
+                    if (Object.hasOwn(bootFiles,name) && !keep.has(key.url)) {
+                        legacy.set(name,key);
+                        keep.add(key.url);
+                    }
+                }
                 await Promise.all(keys.filter(key => !keep.has(key.url)).map(key => cache.delete(key)));
                 return cache;
             } catch {
@@ -302,7 +363,12 @@
             }
             progress(0, false);
             const response = await fetch(key, {signal, cache: 'no-store'});
-            const data = await readPack(response, size, blocks || hash, n => progress(n, false), signal);
+            let previous = 0;
+            const data = await readPack(response, size, blocks || hash, n => {
+                trackNetwork(n-previous,!!signal);
+                previous=n;
+                progress(n,false);
+            }, signal);
             signal?.throwIfAborted();
             if (cache) {
                 // Feed Cache Storage bounded chunks instead of cloning the entire main pack.
@@ -319,14 +385,116 @@
             return data;
         }
 
-        // Hook only Godot's two boot files. Keep its progress tracking and retry policy.
+        // Recover unchanged blocks from a whole-file cache written by older releases.
+        // Stream it once instead of allocating another full PCK in Wasm startup.
+        async function migrate(cache, key, hashes, progress) {
+            const old = await cache.match(key);
+            if (!old) return;
+            const reader = old.body.getReader();
+            const block = new Uint8Array(blockSize);
+            let used = 0, saved = 0;
+            async function store() {
+                const part = block.subarray(0,used);
+                const sum = new Uint8Array(await crypto.subtle.digest('SHA-256',part));
+                const hash = Array.from(sum,x=>x.toString(16).padStart(2,'0')).join('');
+                if (hashes.includes(hash)) {
+                    await cache.put(blockKey(hash),new Response(part));
+                    saved += used;
+                    progress(saved,true);
+                }
+                used = 0;
+            }
+            try {
+                while (true) {
+                    const {value,done} = await reader.read();
+                    if (done) break;
+                    for (let i=0; i<value.length;) {
+                        const n = Math.min(value.length-i,blockSize-used);
+                        block.set(value.subarray(i,i+n),used);
+                        i+=n;
+                        used+=n;
+                        if (used===blockSize) await store();
+                    }
+                }
+                if (used) await store();
+            } finally {
+                await reader.cancel();
+            }
+        }
+
+        // One queue for both Godot preloads. A stalled request releases its slot on timeout.
+        const link = navigator.connection;
+        const limit = link?.saveData || /2g/.test(link?.effectiveType) ? 2 : link?.effectiveType==='3g' ? 3 : 5;
+        const queue = [];
+        let busy = 0;
+        async function downloadBlock(url, size, hash, cache) {
+            if (busy>=limit) await new Promise(resolve=>queue.push(resolve));
+            else busy++;
+            try {
+                for (let attempt=0; ;attempt++) {
+                    const controller = new AbortController();
+                    const timer = setTimeout(()=>controller.abort(),90000);
+                    try {
+                        const response = await fetch(url,{signal:controller.signal,cache:attempt?'reload':'default'});
+                        if (!response.ok) throw new Error('HTTP '+response.status);
+                        const stream = response.body.pipeThrough(new TransformStream({
+                            transform(chunk,controller) {
+                                trackNetwork(chunk.byteLength);
+                                controller.enqueue(chunk);
+                            }
+                        }));
+                        const raw = stream.pipeThrough(new DecompressionStream('gzip'));
+                        const part = await readPack(new Response(raw),size,hash,()=>{},controller.signal);
+                        if (cache) await cache.put(url,new Response(part)).catch(()=>{});
+                        return part;
+                    } catch (e) {
+                        if (attempt>=2) throw e;
+                        await new Promise(resolve=>setTimeout(resolve,350*(attempt+1)));
+                    } finally { clearTimeout(timer); }
+                }
+            } finally {
+                if (queue.length) queue.shift()();
+                else busy--;
+            }
+        }
+
+        async function loadBoot(entry, progress) {
+            const [file,size,,hashes] = entry;
+            const cache = await resourceCache;
+            if (!hashes || !window.DecompressionStream ||
+                (cache && await cache.match(cacheKey(entry)).catch(()=>null))) return loadResource(entry,progress);
+            if (cache && legacy.has(file)) {
+                await migrate(cache,legacy.get(file),hashes,progress).catch(()=>{});
+                await cache.delete(legacy.get(file)).catch(()=>{});
+            }
+            const data = new Uint8Array(size);
+            let next=0, total=0;
+            async function worker() {
+                while (next<hashes.length) {
+                    const i=next++, hash=hashes[i], url=blockKey(hash);
+                    const offset=i*blockSize, length=Math.min(blockSize,size-offset);
+                    let part;
+                    const hit = cache && await cache.match(url).catch(()=>null);
+                    if (hit) {
+                        try { part = await readPack(hit,length,hash,()=>{}); }
+                        catch { await cache.delete(url).catch(()=>{}); }
+                    }
+                    if (!part) part = await downloadBlock(url,length,hash,cache);
+                    data.set(part,offset);
+                    total+=length;
+                    progress(total,!!hit);
+                }
+            }
+            await Promise.all(Array.from({length:limit},worker));
+            return data;
+        }
+
         window.neonBoot = async (file, status, raw) => {
             const entry = bootFiles[file];
             status.total = entry[1];
-            const data = await loadResource(entry, (n, local) => {
+            const data = await loadBoot(entry, (n, local) => {
                 (local ? readingLocal : downloading).add(file);
-                (local ? downloading : readingLocal).delete(file);
-                status.loaded = n;
+                status.loaded = Math.max(status.loaded || 0,n);
             });
             status.done = true;
             return raw ? new Response(data, {headers:{'Content-Type':'application/wasm'}}) : data.buffer;
@@ -350,6 +518,8 @@
             open(song, name, label, color, resident) {
                 this.state = resident ? 'ready' : 'loading';
                 panel.style.setProperty('--ink', color);
+                stopRate();
+                chapterPhase.textContent = resident ? '准备赛道' : '查找本地资源';
                 panel.hidden = false;
                 retry.hidden = true;
                 cancel.hidden = resident;
@@ -365,10 +535,18 @@
                 retry.onclick = () => this.open(song, name, label, color, false);
                 const timer = setTimeout(() => controller.abort(), 90000);
                 const download = async () => {
-                    const bytes = await loadResource(chapterFiles[song], n => {
-                        if (transfer === controller) this.progress(Math.floor(n * 80 / size));
+                    const bytes = await loadResource(chapterFiles[song], (n,local) => {
+                        if (transfer !== controller) return;
+                        if (local) chapterPhase.textContent = '读取本地缓存';
+                        else if (!n) chapterPhase.textContent = '下载资源';
+                        if (n===size) {
+                            stopRate();
+                            chapterPhase.textContent = '校验资源';
+                        }
+                        this.progress(Math.floor(n * 80 / size));
                     }, controller.signal);
                     if (transfer !== controller) return;
+                    chapterPhase.textContent = '载入赛道资源';
                     this.progress(84);
                     engine.copyToFS('/' + file,bytes);
                     this.progress(86);
@@ -380,19 +558,24 @@
                 }).finally(() => clearTimeout(timer));
             },
             fail(message) {
+                stopRate();
+                chapterPhase.textContent = '';
                 this.state = 'failed';
                 meter.hidden = true;
                 chapterError.textContent = '加载失败 · ' + message;
                 retry.hidden = false;
                 retry.focus();
             },
+            warmup() { if (this.state==='ready') chapterPhase.textContent = '预热赛道光影'; },
             reveal() { panel.classList.add('on-grid'); },
             prepare() {
+                chapterPhase.textContent = '准备起跑画面';
                 this.state = 'preparing';
                 cancel.hidden = true;
                 this.progress(92);
             },
             finish() {
+                chapterPhase.textContent = '准备就绪';
                 this.progress(100);
                 this.state = 'leaving';
                 const exit = panel.animate([{opacity:1}, {opacity:0}], {delay:100,duration:180,fill:'backwards'});
@@ -400,6 +583,7 @@
             },
             cancel() { if (!cancel.hidden) this.close(); },
             close() {
+                stopRate();
                 transfer?.abort();
                 transfer = null;
                 this.state = 'idle';
@@ -446,6 +630,21 @@
             if (panel.hidden) document.getElementById('canvas').focus();
             window.neonFullscreen(!document.fullscreenElement);
         }, true);
+        const sound = document.getElementById('sound');
+        window.neonAudio = ctx => {
+            const sync = () => { sound.hidden = ctx.state === 'running' || loading.isConnected; };
+            const resume = () => {
+                if (ctx.state !== 'running') ctx.resume().then(sync, sync);
+            };
+            ctx.addEventListener('statechange', sync);
+            for (const event of ['pointerup','keydown','touchend']) {
+                window.addEventListener(event, resume, {capture:true, passive:true});
+            }
+            sound.onclick = () => { resume(); document.getElementById('canvas').focus(); };
+            window.neonAudioReady = () => { resume(); sync(); };
+            resume();
+        };
+        window.neonFps = enabled => { document.getElementById('fps').hidden = !enabled; };
         async function startGame() {
             try {
                 if (typeof Engine === 'undefined') throw new Error('游戏启动脚本下载失败。');
@@ -454,8 +653,11 @@
 
                 engine = new Engine($GODOT_CONFIG);
                 await engine.startGame({ onProgress: showDownloadProgress });
+                stopRate();
                 loading.remove();
+                window.neonAudioReady?.();
             } catch (error) {
+                stopRate();
                 console.error(error);
                 phase.textContent = '游戏加载失败';
                 percent.hidden = true;

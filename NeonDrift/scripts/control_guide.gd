@@ -1,7 +1,7 @@
 extends RefCounted
 ## Keep tutorial acknowledgement even if the player has not started a race.
 const FILE := "user://control_guide.cfg"
-const CONFIRM_RECT := Rect2(681,826,558,104)
+const CONFIRM_RECT := Rect2(162,773,472,97)
 const SCREEN := Vector2(1920,1080)
 const CYAN := Color("64f6ff")
 const MUTED := Color("c2c9e2")
@@ -53,18 +53,48 @@ func _text(c,text:String,x:float,y:float,px:int,color:Color,centered:=false) -> 
 	if centered: x -= font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x*.5
 	c.draw_string(font,Vector2(x,y),text,HORIZONTAL_ALIGNMENT_LEFT,-1,px,color)
 
+func _plate(c,rect:Rect2,color:Color,cut:=12.) -> void:
+	var a:=rect.position
+	var b:=rect.end
+	c.draw_colored_polygon(PackedVector2Array([a+Vector2(cut,0),Vector2(b.x,a.y),b-Vector2(cut,0),Vector2(a.x,b.y)]),color)
+
+func _keys(c,labels:String,center:Vector2,tint:Color) -> void:
+	var parts:=labels.split("  /  ")
+	var widths: Array[float]=[]
+	var total:float=-14.
+	for label in parts:
+		var w:=maxf(76.,c.game.ui.lean.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,29).x+42.)
+		widths.append(w)
+		total+=w+14.
+	var x:=center.x-total*.5
+	for i in parts.size():
+		var key:=Rect2(x,center.y-37.,widths[i],68.)
+		_plate(c,Rect2(key.position,key.size+Vector2(0,6)),Color(tint,.54))
+		_plate(c,key,tint)
+		_plate(c,key.grow(-2),Color("141739"))
+		var pos:=Vector2(x+19.,center.y+9.)
+		c.draw_string(c.game.ui.lean,pos,parts[i],HORIZONTAL_ALIGNMENT_CENTER,widths[i]-38.,29,Color.WHITE)
+		x+=widths[i]+14.
+
 func paint(c) -> void:
 	var touch := active=="touch"
 	var keyboard := active=="keyboard"
 	var scale:Vector2 = c.size/SCREEN
 	c.draw_set_transform(Vector2.ZERO,0.,scale)
-	c.draw_rect(Rect2(Vector2.ZERO,SCREEN),Color(.012,.01,.055,.9))
-	var title := "触屏驾驶" if touch else ("PlayStation 手柄" if c.playstation else "Xbox 手柄")
+	c.draw_texture_rect(c.game.ui.backdrop,Rect2(Vector2.ZERO,SCREEN),false)
+	c.draw_rect(Rect2(Vector2.ZERO,SCREEN),Color(.02,.015,.105,.58))
+	_plate(c,Rect2(682,-8,1440,1096),Color("080923e8"),205.)
+	_plate(c,Rect2(696,-8,208,1096),Color(CYAN,.32),205.)
+	var pink:=Color("ff357e")
+	var title := "触屏驾驶" if touch else ("PlayStation" if c.playstation else "Xbox 手柄")
 	if keyboard: title = "键盘驾驶"
-	_text(c,title,960,177,60,Color.WHITE,true)
+	var tag := "TOUCH" if touch else ("KEYBOARD" if keyboard else "GAMEPAD")
+	for i in 3: _plate(c,Rect2(163+i*24,200,28,30),pink if i==2 else CYAN,11.)
+	c.draw_string(c.game.ui.lean,Vector2(253,226),"DRIVE   /   "+tag,HORIZONTAL_ALIGNMENT_LEFT,-1,31,CYAN)
+	c.draw_string(c.game.ui.display,Vector2(144,362),title,HORIZONTAL_ALIGNMENT_LEFT,-1,88,Color.WHITE)
 	var sub := "横屏双手操作，左手转向，右手控制速度" if touch else "方向键选择，%s 确认，%s 返回"%[c.hint("A","ENTER"),c.hint("B","B")]
 	if keyboard: sub = "方向键选择，回车确认，Esc 返回"
-	_text(c,sub,960,242,30,MUTED,true)
+	_text(c,sub,166,433,28,Color.WHITE)
 	var names := ["转向","油门与氮气","刹车","暂停"]
 	var notes := ["按住转向，双击同侧撞击","按住加速，上滑喷氮气","按住制动，松开滑行","点右上角暂停比赛"]
 	var keys := ["左摇杆","RT  /  X","LT  /  B","START"]
@@ -78,10 +108,11 @@ func paint(c) -> void:
 			keys = ["左摇杆","R2  /  □","L2  /  ○","OPTIONS"]
 			notes = ["左右转向，配合 R1 侧撞","按住 R2 加速，点 □ 喷氮气","按住 L2 或 ○ 制动","暂停或继续比赛"]
 	for i in 4:
-		var base := Vector2(225+751*(i%2),310+228*(i/2))
-		c.draw_rect(Rect2(base,Vector2(719,204)),Color(.078,.089,.19,.92))
-		c.draw_line(base,base+Vector2(718,0),Color(CYAN,.33),2.)
-		var center := base+Vector2(143,102)
+		var base := Vector2(924-i*34,169+i*188)
+		var center := base+Vector2(135,78)
+		var ink := pink if i==1 else CYAN
+		c.draw_line(base+Vector2(3,164),base+Vector2(825,164),Color(MUTED,.23),1.5)
+		_plate(c,Rect2(base+Vector2(303,42),Vector2(14,29)),ink,8.)
 		if touch:
 			preview = center
 			match i:
@@ -95,9 +126,13 @@ func paint(c) -> void:
 				3: c._pause_icon()
 			preview = Vector2.ZERO
 			c.draw_set_transform(Vector2.ZERO,0.,scale)
-		else: _text(c,keys[i],center.x,center.y+13,37,CYAN,true)
-		_text(c,names[i],base.x+278,base.y+85,38,Color.WHITE)
-		_text(c,notes[i],base.x+278,base.y+143,28,MUTED)
-	c.draw_rect(CONFIRM_RECT,CYAN)
-	_text(c,"知道了" if touch else "%s   知道了"%c.hint("A","ENTER"),960,891,37,Color("090c25"),true)
-	_text(c,"可在主菜单的「操作说明」中再次查看键位",960,985,25,MUTED,true)
+		else: _keys(c,keys[i],center,ink)
+		_text(c,names[i],base.x+340,base.y+72,37,Color.WHITE)
+		_text(c,notes[i],base.x+340,base.y+124,28,MUTED)
+	_plate(c,CONFIRM_RECT,CYAN,22.)
+	_plate(c,Rect2(147,773,29,97),pink,22.)
+	_text(c,"知道了" if touch else "%s    知道了"%c.hint("A","ENTER"),365,835,34,Color("090c25"),true)
+	for i in 2:
+		var v:=Vector2(547+i*18,821)
+		c.draw_polyline(PackedVector2Array([v-Vector2(10,14),v+Vector2(4,0),v+Vector2(-10,14)]),Color("0c1130"),5.,true)
+	_text(c,"可在「操作说明」中再次查看",165,928,25,MUTED)

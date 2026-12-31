@@ -106,6 +106,8 @@ func setup(root) -> void:
 		spots.append(spot)
 	for i in POOL:
 		var lamp := OmniLight3D.new()
+		# Reserve layer 20 for the isolated chapter shader warmup.
+		if OS.has_feature("web"): lamp.light_cull_mask &= ~(1<<19)
 		lamp.name = "Bounce%02d"%i
 		lamp.visible = false
 		lamp.omni_attenuation = 1.48

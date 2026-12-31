@@ -1,4 +1,5 @@
 """Split a fresh Godot 4.7 Web export into a base pack and per-race packs."""
+import gzip
 import hashlib
 import json
 import re
@@ -65,6 +66,9 @@ with source.open('rb') as f:
 (site/'base.pck').replace(source)
 page = re.sub(r'"index.pck":\d+',f'"index.pck":{source.stat().st_size}',page)
 boot = {}
+parts = site/'blocks'
+parts.mkdir(exist_ok=True)
+keep = set()
 for filename in ('index.pck', 'index.wasm'):
     target = site / filename
     digest = hashlib.sha256()
@@ -72,8 +76,15 @@ for filename in ('index.pck', 'index.wasm'):
     with target.open('rb') as f:
         while chunk := f.read(4 * 1024 * 1024):
             digest.update(chunk)
-            blocks.append(hashlib.sha256(chunk).hexdigest())
+            key = hashlib.sha256(chunk).hexdigest()
+            blocks.append(key)
+            keep.add(key)
+            # Use a binary extension to prevent transparent HTTP decompression.
+            (parts/(key+'.bin')).write_bytes(gzip.compress(chunk, compresslevel=5, mtime=0))
     boot[filename] = [filename, target.stat().st_size, digest.hexdigest(), blocks]
+
+for path in parts.glob('*.bin'):
+    if path.stem not in keep: path.unlink()
 
 # Intercept the engine preloader only, leaving other fetches and browser APIs alone.
 loader = site / 'index.js'
@@ -81,6 +92,9 @@ js = loader.read_text()
 hook = 'return fetch(file).then(function (response) {'
 assert js.count(hook) == 1, 'Review the Godot Web preloader after upgrading'
 js = js.replace(hook, 'if (window.neonBoot && (file === "index.pck" || file === "index.wasm")) return window.neonBoot(file, tracker[file], raw);\n\t\t' + hook)
+audio_hook = "GodotAudio.ctx=ctx;"
+assert js.count(audio_hook) == 1, 'Review Godot audio initialization after upgrading'
+js = js.replace(audio_hook, audio_hook + "window.neonAudio?.(ctx);")
 loader.write_text(js)
 version = hashlib.sha256(loader.read_bytes()).hexdigest()[:12]
 page = page.replace('src="index.js"', f'src="index.js?v={version}"')

@@ -343,7 +343,13 @@ func _play(p: AudioStreamPlayer, id: StringName, gain: float, pitch: float, offs
 		print("PLAY ",id," -> ",p.name," ",files[id]," length=",snappedf(clip.get_length(),.001)," pitch=",pitch," dB=",gain," active=",p.playing)
 	cue.emit(id)
 
+var attract := false
+signal preview_contact
+
 func play_once(id: StringName, gain:=0.) -> void:
+	if attract and id in [&"damage",&"crash",&"scrape",&"strike_synth",&"detonate",&"edge_left",&"edge_right",&"landing"]:
+		preview_contact.emit()
+		return
 	if id==&"knock_breath" and not voice_enabled: return
 	var pitch := 1.
 	if id==&"strike_synth":
