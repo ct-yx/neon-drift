@@ -1,0 +1,133 @@
+diff --git a/NeonDrift/scripts/night_album.gd b/NeonDrift/scripts/night_album.gd
+index 70abe6b..a28810a 100644
+--- a/NeonDrift/scripts/night_album.gd
++++ b/NeonDrift/scripts/night_album.gd
+@@ -13,0 +14 @@ var pending:=false
++var web_shot:JavaScriptObject
+@@ -22,0 +24 @@ func reset(id:int) -> void:
++	web_shot=null
+@@ -36 +38 @@ func watch(n) -> void:
+-	if not enabled or race<0 or pending or image!=null or not current.is_empty():return
++	if not enabled or race<0 or pending or web_shot!=null or image!=null or not current.is_empty():return
+@@ -45,0 +48,4 @@ func _expose(game,which:int) -> void:
++	# Copy the cropped canvas now. Defer CPU pixel readback to the results.
++	if OS.has_feature("web"):
++		web_shot=JavaScriptBridge.get_interface("window").neonPhoto(race,WIDTH)
++		if web_shot!=null: return
+@@ -119,0 +126,4 @@ func finish(n) -> void:
++	if web_shot!=null:
++		var pixels:=JavaScriptBridge.js_buffer_to_packed_byte_array(web_shot.pixels())
++		image=Image.create_from_data(int(web_shot.width),int(web_shot.height),false,Image.FORMAT_RGBA8,pixels)
++		web_shot=null
+diff --git a/NeonDrift/shaders/night_bolt.gdshader b/NeonDrift/shaders/night_bolt.gdshader
+index c2c018b..c044535 100644
+--- a/NeonDrift/shaders/night_bolt.gdshader
++++ b/NeonDrift/shaders/night_bolt.gdshader
+@@ -4,0 +5,3 @@ uniform float impulse;
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++varying flat vec4 anim;
++#else
+@@ -5,0 +9 @@ instance uniform vec4 anim;
++#endif
+@@ -7,0 +12,3 @@ void vertex(){
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++	anim=INSTANCE_CUSTOM;
++#endif
+diff --git a/NeonDrift/shaders/night_comet.gdshader b/NeonDrift/shaders/night_comet.gdshader
+index 33723a1..56dc8d9 100644
+--- a/NeonDrift/shaders/night_comet.gdshader
++++ b/NeonDrift/shaders/night_comet.gdshader
+@@ -4,0 +5,3 @@ uniform sampler2D dust : filter_linear_mipmap, repeat_enable;
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++varying flat vec4 anim;
++#else
+@@ -5,0 +9 @@ instance uniform vec4 anim;
++#endif
+@@ -6,0 +11,3 @@ void vertex(){
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++	anim=INSTANCE_CUSTOM;
++#endif
+diff --git a/NeonDrift/shaders/night_echo.gdshader b/NeonDrift/shaders/night_echo.gdshader
+index c1e3ed6..3af6759 100644
+--- a/NeonDrift/shaders/night_echo.gdshader
++++ b/NeonDrift/shaders/night_echo.gdshader
+@@ -3,0 +4,3 @@ uniform float clock;
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++varying flat vec4 anim;
++#else
+@@ -4,0 +8 @@ instance uniform vec4 anim;
++#endif
+@@ -6,0 +11,3 @@ void vertex(){
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++	anim=INSTANCE_CUSTOM;
++#endif
+diff --git a/NeonDrift/shaders/night_fire.gdshader b/NeonDrift/shaders/night_fire.gdshader
+index 9b52357..b7c6539 100644
+--- a/NeonDrift/shaders/night_fire.gdshader
++++ b/NeonDrift/shaders/night_fire.gdshader
+@@ -2,0 +3,3 @@ render_mode unshaded, cull_disabled, blend_add, depth_draw_never, fog_disabled,
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++varying flat vec4 anim;
++#else
+@@ -3,0 +7 @@ instance uniform vec4 anim;
++#endif
+@@ -11,0 +16,3 @@ void vertex(){
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++	anim=INSTANCE_CUSTOM;
++#endif
+diff --git a/NeonDrift/shaders/night_medusa.gdshader b/NeonDrift/shaders/night_medusa.gdshader
+index f8b56e0..d938895 100644
+--- a/NeonDrift/shaders/night_medusa.gdshader
++++ b/NeonDrift/shaders/night_medusa.gdshader
+@@ -4,0 +5,3 @@ uniform float charged;
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++varying flat vec4 anim;
++#else
+@@ -5,0 +9 @@ instance uniform vec4 anim;
++#endif
+@@ -9,0 +14,3 @@ void vertex(){
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++	anim=INSTANCE_CUSTOM;
++#endif
+diff --git a/NeonDrift/shaders/night_waterfront.gdshader b/NeonDrift/shaders/night_waterfront.gdshader
+index b815786..e6feabc 100644
+--- a/NeonDrift/shaders/night_waterfront.gdshader
++++ b/NeonDrift/shaders/night_waterfront.gdshader
+@@ -4,0 +5,3 @@ uniform vec4 tide; // clock, submersion, lightning, music
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++varying flat vec4 anim;
++#else
+@@ -5,0 +9 @@ instance uniform vec4 anim;
++#endif
+@@ -8,0 +13,3 @@ void vertex(){
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++	anim=INSTANCE_CUSTOM;
++#endif
+diff --git a/NeonDrift/shaders/relay_jet.gdshader b/NeonDrift/shaders/relay_jet.gdshader
+index 59b901c..f8c025a 100644
+--- a/NeonDrift/shaders/relay_jet.gdshader
++++ b/NeonDrift/shaders/relay_jet.gdshader
+@@ -4,0 +5,3 @@ uniform float clock;
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++varying flat vec4 anim;
++#else
+@@ -5,0 +9 @@ instance uniform vec4 anim;
++#endif
+@@ -8,0 +13,3 @@ void vertex(){
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++	anim=INSTANCE_CUSTOM;
++#endif
+diff --git a/NeonDrift/shaders/relay_wake.gdshader b/NeonDrift/shaders/relay_wake.gdshader
+index 85bd4cd..1a85d25 100644
+--- a/NeonDrift/shaders/relay_wake.gdshader
++++ b/NeonDrift/shaders/relay_wake.gdshader
+@@ -6,0 +7,3 @@ uniform float clock;
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++varying flat vec4 anim;
++#else
+@@ -7,0 +11 @@ instance uniform vec4 anim;
++#endif
+@@ -13,0 +18,3 @@ void vertex(){
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++	anim=INSTANCE_CUSTOM;
++#endif

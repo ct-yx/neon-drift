@@ -69,19 +69,25 @@ boot = {}
 parts = site/'blocks'
 parts.mkdir(exist_ok=True)
 keep = set()
-for filename in ('index.pck', 'index.wasm'):
+# Keep the whole-file key so existing chapter caches remain valid.
+chapter_by_file = {row[0]: row for row in manifest.values()}
+for filename in ('index.pck', 'index.wasm', *chapter_by_file):
+    part_size = (2 if filename in chapter_by_file else 4) * 1024 * 1024
     target = site / filename
     digest = hashlib.sha256()
     blocks = []
     with target.open('rb') as f:
-        while chunk := f.read(4 * 1024 * 1024):
+        while chunk := f.read(part_size):
             digest.update(chunk)
             key = hashlib.sha256(chunk).hexdigest()
             blocks.append(key)
             keep.add(key)
             # Use a binary extension to prevent transparent HTTP decompression.
             (parts/(key+'.bin')).write_bytes(gzip.compress(chunk, compresslevel=5, mtime=0))
-    boot[filename] = [filename, target.stat().st_size, digest.hexdigest(), blocks]
+    if filename in chapter_by_file:
+        chapter_by_file[filename].extend([blocks, part_size])
+    else:
+        boot[filename] = [filename, target.stat().st_size, digest.hexdigest(), blocks]
 
 for path in parts.glob('*.bin'):
     if path.stem not in keep: path.unlink()

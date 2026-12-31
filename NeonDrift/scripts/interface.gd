@@ -11,9 +11,12 @@ const SCREEN := Vector2(1920,1080)
 const Book = preload("res://scripts/story.gd")
 const ROOT := ["故事模式","操作说明","设置","退出游戏"]
 const BREAK := ["继续疾驰","重新开始","设置","返回主菜单"]
-const OPT := ["主音量","音乐音量","音效音量","语音播报","震屏强度","全屏显示","画质","目标帧率","清晰度","操作方式","对手难度","显示帧率"]
+const OPT := ["主音量","音乐音量","音效音量","语音播报","震屏强度","全屏显示","特效质量","目标帧率","显示清晰度","操作方式","对手难度","显示帧率"]
 const OPTIONS := [0,1,2,6,3,4,5,7,8,9,10,11] # Profile order, including the existing fullscreen shortcut.
-const CHOICES := [["关","开"],["关","中","强"],["窗口","全屏"],["中","高"],["自动","45","60","120"],["自动","70%","85%","100%","125%"],["自动","键鼠","触屏","手柄"],["弱","中","强"],["关","开"]]
+const CHOICES := [["关","开"],["关","中","强"],["窗口","全屏"],["中","高","自动"],["自动","45","60","120"],["自动","70%","85%","100%","125%"],["自动","键鼠","触屏","手柄"],["弱","中","强"],["关","开"]]
+const CACHE_ROW := 12
+var confirm_until := 0.
+var cache_requested := false
 const VOICE_ROW := 3
 var banter := preload("res://scripts/menu_radio.gd").new()
 const CTRL := ["油门","刹车","转向","漂移","喷氮气","侧移撞击","暂停 / 全屏","重开本局"]
@@ -92,6 +95,8 @@ func open(next: StringName, selected := 0) -> void:
 	gallery.opened=false
 	banter.open(self,next)
 	page = next
+	confirm_until=0.
+	cache_requested=false
 	closing = 0.
 	preview_flash = 0.
 	changed_row = -1
@@ -140,7 +145,7 @@ func _settings_count() -> int:
 
 func _count() -> int:
 	match page:
-		&"settings": return _settings_count()+1
+		&"settings": return _settings_count()+(2 if game.web_display else 1)
 		&"chapters": return 10
 		&"menu": return 4
 		&"help",&"standings": return 1
@@ -149,6 +154,7 @@ func _count() -> int:
 
 func _focus(which: int) -> void:
 	if index==which: return
+	confirm_until=0.
 	if page==&"settings" and abs(which-index)>1: slide=which
 	banter.focus(self,which)
 	index = which
@@ -164,7 +170,7 @@ func _navigate(dx: int, dy: int) -> void:
 		else: _focus(index+dy*3)
 	elif page!=&"help":
 		if page==&"settings" and game.web_display:
-			const ORDER := [0,1,2,3,9,10,4,5,6,7,8,11,12]
+			const ORDER := [0,1,2,3,9,10,4,5,6,7,8,11,12,13]
 			_focus(ORDER[posmod(ORDER.find(index)+(dy if dy!=0 else dx),ORDER.size())])
 		else: _focus(posmod(index+(dy if dy!=0 else dx),_count()))
 
@@ -231,7 +237,15 @@ func _accept() -> void:
 					else:game.home()
 		&"help": _back()
 		&"settings":
-			if index==_settings_count(): _back()
+			if index==_count()-1: _back()
+			elif index==CACHE_ROW:
+				var cache=JavaScriptBridge.get_interface("window").neonCache
+				if cache.state=="busy": return
+				if confirm_until>age:
+					confirm_until=0.
+					cache_requested=true
+					cache.clear()
+				else: confirm_until=age+5.
 			elif index>=3: _change(1)
 		&"results":
 			if index==0: game.start_run()
@@ -246,6 +260,7 @@ func _region(i: int) -> Rect2:
 		&"pause": return Rect2(136,389+i*105,584,87)
 		&"results",&"retry",&"summary": return Rect2(129+i*470,894,435,93)
 		&"settings":
+			if game.web_display and i==CACHE_ROW: return Rect2(1410,927,382,81)
 			if i<_settings_count():
 				if not game.web_display: return Rect2(136,285+90*i,1010,84)
 				if i<4: return Rect2(128,290+88*i,802,82)
@@ -526,6 +541,21 @@ func _settings() -> void:
 					_bar(left,y-26,span-4.,52,ink.lerp(W,pulse*.55),10.)
 				elif j>0 and j!=val+1: _line(left,y-12,left,y+12,Color(M,.28))
 				_txt(names[j],left+span*.5-2,y+9,24,DARK if val==j else M,face,.5)
+	if game.web_display:
+		var r:=_region(CACHE_ROW)
+		var focused:=index==CACHE_ROW
+		var asking:=confirm_until>age
+		var label:="确认清除" if asking else "清除资源缓存"
+		var hint:="保留存档和设置，下次启动需重新加载资源" if asking or focused else ""
+		if cache_requested and not asking:
+			match JavaScriptBridge.get_interface("window").neonCache.state:
+				"busy": label="正在清除…"
+				"done": hint="资源缓存已清除，存档和设置已保留"
+				"failed": hint="缓存清除失败，请重试"
+		var ink:=P if asking else C
+		_bar(r.position.x,933,r.size.x-12.,68,ink if focused else Color(A,.96))
+		_txt(label,r.get_center().x,978,26,DARK if focused else W,face,.5)
+		_txt(hint,1374,977,22,M,face,1.)
 	_back_button()
 	draw_set_transform(Vector2.ZERO,0.,size/SCREEN)
 	if reveal<1.: draw_rect(Rect2(Vector2.ZERO,SCREEN),Color(DARK,1.-reveal))

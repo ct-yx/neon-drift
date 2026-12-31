@@ -1,13 +1,48 @@
 diff --git a/NeonDrift/scripts/night_art.gd b/NeonDrift/scripts/night_art.gd
-index 48e6d88..b5c0bc9 100644
+index 48e6d88..5e556c3 100644
 --- a/NeonDrift/scripts/night_art.gd
 +++ b/NeonDrift/scripts/night_art.gd
-@@ -17,0 +18,4 @@ var pool:Array[MeshInstance3D]=[]
+@@ -17,0 +18,12 @@ var pool:Array[MeshInstance3D]=[]
 +# Keep mirror cars and exhaust on stable nodes. Reassigning an animated
 +# override across scenery slots exhausts the WebGL instance buffer.
 +var reflections:Dictionary[StringName,Array]={}
 +var reflected:Dictionary[StringName,int]={}
-@@ -129,0 +134,17 @@ func place(id:StringName,at:Transform3D,animation:=Vector4.ZERO,override:Materia
++# WebGL has a small shared instance-uniform buffer. Stream animation data
++# alongside each transform, in batches of identical scenery instead.
++const BATCH_SIZE:=32
++const BATCHED:=[&"medusa",&"spume",&"shoal",&"waterfront0",&"waterfront1",&"waterfront2",
++	&"arc",&"fire",&"comet",&"relay_jet",&"relay_wake",&"retort",&"cinder",&"thrust"]
++var batching:=RenderingServer.get_current_rendering_method()=="gl_compatibility"
++var groups:Dictionary[StringName,Array]={}
++var counts:Dictionary[StringName,int]={}
+@@ -128,0 +141,23 @@ func _distance() -> void:
++func _batch(id:StringName,at:Transform3D,animation:Vector4,override:Material) -> void:
++	if not groups.has(id): groups[id]=[]
++	var slots:Array=groups[id]
++	var index:int=counts.get(id,0)
++	var page:=floori(float(index)/BATCH_SIZE)
++	if page==slots.size():
++		var node:=MultiMeshInstance3D.new()
++		var batch:=MultiMesh.new()
++		batch.transform_format=MultiMesh.TRANSFORM_3D
++		batch.use_custom_data=true
++		batch.mesh=f.batch[id]
++		batch.instance_count=BATCH_SIZE
++		batch.visible_instance_count=0
++		node.multimesh=batch
++		node.material_override=override
++		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++		add_child(node)
++		slots.append(batch)
++	var target:MultiMesh=slots[page]
++	target.set_instance_transform(index%BATCH_SIZE,at)
++	target.set_instance_custom_data(index%BATCH_SIZE,Color(animation.x,animation.y,animation.z,animation.w))
++	counts[id]=index+1
++
+@@ -129,0 +165,20 @@ func place(id:StringName,at:Transform3D,animation:=Vector4.ZERO,override:Materia
++	if batching and id in BATCHED:
++		_batch(id,at,animation,override)
++		return null
 +	if race==5 and override!=null and OS.has_feature("web"):
 +		if not reflections.has(id): reflections[id]=[]
 +		var slots:Array=reflections[id]
@@ -25,7 +60,13 @@ index 48e6d88..b5c0bc9 100644
 +		mirror.show()
 +		reflected[id]=index+1
 +		return mirror
-@@ -147,0 +169,4 @@ func _end() -> void:
+@@ -147,0 +203,10 @@ func _end() -> void:
++	for id in groups:
++		var remaining:int=counts[id]
++		for batch:MultiMesh in groups[id]:
++			batch.visible_instance_count=clampi(remaining,0,BATCH_SIZE)
++			remaining-=BATCH_SIZE
++		counts[id]=0
 +	for id in reflections:
 +		var slots:Array=reflections[id]
 +		for j in range(reflected.get(id,0),slots.size()): slots[j].hide()

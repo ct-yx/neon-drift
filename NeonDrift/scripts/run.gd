@@ -121,13 +121,14 @@ func ensure_race(race:int, grid:=Callable(), arrival:=true, endless:=false) -> b
 		ui.open(&"")
 		get_window().disable_3d = false
 		_grid_shot(-Book.GRID_SECONDS)
-		if race==4 and not spectrum_ready:
-			await _prime_spectrum()
-			if packs.state=="idle":
-				loading_stage=false
-				chapter_select()
-				return false
-		packs.reveal()
+	if arrival and packs.state!="idle" and race>=4 and not primed_stages.has(race):
+		get_window().disable_3d=false
+		await _prime_stage(race)
+		if packs.state=="idle":
+			loading_stage=false
+			if show_grid: chapter_select()
+			return false
+	if show_grid: packs.reveal()
 	var began := Time.get_ticks_msec()
 	while packs.state!="idle":
 		await get_tree().process_frame
@@ -210,7 +211,7 @@ func _ready() -> void:
 	profile.load_data()
 	if OS.has_feature("web"):
 		web_display = WebDisplay.new()
-		web_display.setup(get_window())
+		web_display.setup(get_window(),lighting)
 		fullscreen_callback = JavaScriptBridge.create_callback(_sync_fullscreen)
 		JavaScriptBridge.get_interface("document").addEventListener("fullscreenchange",fullscreen_callback)
 		_sync_fullscreen([])
@@ -353,9 +354,9 @@ func _prime_rendering() -> void:
 
 # Draw the first-use effects before the audio clock starts. A single tiny
 # surface per shader is enough to request both WebGL lighting variants.
-var spectrum_ready := false
+var primed_stages := {}
 
-func _prime_spectrum() -> void:
+func _prime_stage(race:int) -> void:
 	# WebGL specializes each of these materials by local light count.
 	# Reuse one sample per material so instance uniforms stay within WebGL limits.
 	var probes := Node3D.new()
@@ -365,14 +366,37 @@ func _prime_spectrum() -> void:
 		preload("res://shaders/induction.gdshader"),preload("res://shaders/inductor.gdshader"),
 		preload("res://shaders/airliner.gdshader"),preload("res://shaders/delivery.gdshader"),
 		preload("res://shaders/night_shatter.gdshader"),preload("res://shaders/night_fire.gdshader")]
+	match race:
+		5: shaders=[preload("res://shaders/night_gem.gdshader"),preload("res://shaders/night_clone.gdshader"),preload("res://shaders/night_echo.gdshader")]
+		6: shaders=[preload("res://shaders/night_wave.gdshader"),preload("res://shaders/night_medusa.gdshader"),preload("res://shaders/night_waterfront.gdshader"),preload("res://shaders/night_rock.gdshader")]
+		7,8: shaders=[preload("res://shaders/night_comet.gdshader"),preload("res://shaders/relay_jet.gdshader"),preload("res://shaders/relay_wake.gdshader"),preload("res://shaders/night_echo.gdshader"),preload("res://shaders/night_rock.gdshader")]
+	# Rear traffic, road and rails acquire new light-count variants at speed.
+	shaders.append_array([preload("res://shaders/paint.gdshader"),preload("res://shaders/fleet.gdshader"),
+		preload("res://shaders/road.gdshader"),preload("res://shaders/structure.gdshader")])
+	if race>=6: shaders.append_array([preload("res://shaders/night_bolt.gdshader"),preload("res://shaders/night_fire.gdshader")])
 	for row in shaders.size():
 		var quad := QuadMesh.new()
-		quad.size = Vector2(.15,.15)
-		quad.material = preload("res://scripts/geometry.gd").paint(shaders[row])
-		var probe := MeshInstance3D.new()
-		probe.mesh = quad
+		quad.size = Vector2(.11,.11)
+		var shader:Shader=shaders[row]
+		quad.material = preload("res://scripts/geometry.gd").paint(shader)
+		var probe:GeometryInstance3D
+		if shader.resource_path.get_file().get_basename() in ["night_fire","night_bolt","night_medusa","night_waterfront","night_comet","night_echo","relay_jet","relay_wake"]:
+			var batch:=MultiMesh.new()
+			batch.transform_format=MultiMesh.TRANSFORM_3D
+			batch.use_custom_data=true
+			batch.mesh=quad
+			batch.instance_count=1
+			batch.set_instance_transform(0,Transform3D.IDENTITY)
+			batch.set_instance_custom_data(0,Color.WHITE)
+			var group:=MultiMeshInstance3D.new()
+			group.multimesh=batch
+			probe=group
+		else:
+			var single:=MeshInstance3D.new()
+			single.mesh=quad
+			probe=single
 		probe.layers = 1<<19
-		probe.position.x = (row-3)*.2
+		probe.position.x = (row-(shaders.size()-1)*.5)*.14
 		probe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		probes.add_child(probe)
 	for i in 9:
@@ -388,7 +412,8 @@ func _prime_spectrum() -> void:
 			probes.free()
 			return
 	probes.free()
-	spectrum_ready = true
+	packs.warmup()
+	primed_stages[race] = true
 
 func _prime_web_effects() -> void:
 	var probes := Node3D.new()
@@ -576,7 +601,7 @@ func _apply_settings() -> void:
 	if web_display: JavaScriptBridge.get_interface("window").neonFps(bool(profile.settings.show_fps))
 	traffic.difficulty = profile.settings.difficulty
 	controls.configure(profile.settings.controls)
-	lighting.quality(profile.settings.quality==1)
+	if not web_display: lighting.quality(profile.settings.quality!=0)
 	Audio.apply_settings(profile.settings)
 	camera.shake_strength = [0.,.52,1.][profile.settings.shake]
 	if web_display: web_display.configure(profile.settings.target_fps,profile.settings.resolution,profile.settings.quality)
@@ -1116,9 +1141,10 @@ func _process(_delta: float) -> void:
 			credit_visible = show_credit
 			JavaScriptBridge.eval("document.getElementById('credits')?.toggleAttribute('hidden',%s)" % str(not show_credit))
 		var covered: bool = ui.page in [&"settings",&"help",&"chapters"] or ui.gallery.opened
-		var hide_world: bool = covered and not web_display.testing
+		var hide_world: bool = covered and not loading_stage and not web_display.testing
 		if get_window().disable_3d != hide_world: get_window().disable_3d = hide_world
-		web_display.tick(phase in [Phase.ATTRACT,Phase.RUNNING] and not ui.gallery.opened)
+		web_display.tick(not loading_stage and phase in [Phase.ATTRACT,Phase.RUNNING] and not ui.gallery.opened)
+		web_display.watch(phase==Phase.RUNNING and not loading_stage and not covered)
 
 func _physics_process(dt: float) -> void:
 	if loading_stage: return

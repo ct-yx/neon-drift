@@ -1,5 +1,5 @@
 extends RefCounted
-## Measure the real menu fly-through. Only the 3D buffer changes size.
+## Calibrate on the menu, then watch sustained load during a race.
 const FPS := [0, 45, 60, 120]
 const MANUAL_SCALES := [0., .70, .85, 1., 1.25]
 const SCALES := [1.25, 1., .85, .70, .55]
@@ -16,7 +16,14 @@ var measured := 0
 var _rates := {}
 
 var _active := false
-var _quality := 1
+var _quality := -1
+var lighting
+var _high := true
+var _watch_time := 0.
+var _frames := 0
+var _slow_windows := 0
+var _cooldown := 0.
+var _last_frame := 0
 var _key := ""
 var _options := []
 var _results := {}
@@ -27,7 +34,8 @@ var _warmup := .25
 var _previous := 0
 var _document: JavaScriptObject
 
-func setup(view: Window) -> void:
+func setup(view: Window, lights) -> void:
+	lighting=lights
 	window = view
 	_document = JavaScriptBridge.get_interface("document")
 	window.size_changed.connect(_recalibrate)
@@ -37,6 +45,7 @@ func configure(new_fps: int, new_scale: int, quality: int) -> void:
 	fps_option = new_fps
 	scale_option = new_scale
 	_quality = quality
+	_effects(quality!=0)
 	_key = ""
 	_recalibrate()
 
@@ -49,9 +58,13 @@ func _recalibrate() -> void:
 	if not _active: return
 	var browser_rate = JavaScriptBridge.eval("window.neonDriftRefreshRate || 60")
 	refresh = 120 if float(browser_rate) >= 112. else 60
-	var new_key := "v3-%dx%d-%d-%d-%d" % [window.size.x, window.size.y, refresh, fps_option, _quality]
+	var new_key := "v4-%dx%d-%d-%d-%d" % [window.size.x, window.size.y, refresh, fps_option, _quality]
 	if _key == new_key: return
 	_key = new_key
+	_effects(_quality!=0)
+	_slow_windows=0
+	_last_frame=0
+	_cooldown=3.
 	_options = [120, 60, 45] if refresh == 120 else [45]
 	if fps_option != 0:
 		_options.clear()
@@ -66,9 +79,10 @@ func _recalibrate() -> void:
 	var cache := ConfigFile.new()
 	if cache.load(PATH) == OK and cache.has_section_key("tests", _key):
 		var saved = cache.get_value("tests", _key)
-		if saved is Vector3i and _options.has(saved.x) and saved.y in range(SCALES.size()):
+		if saved is Vector4i and _options.has(saved.x) and saved.y in range(SCALES.size()):
 			target = saved.x
 			measured = saved.z
+			_effects(saved.w==1)
 			_apply_scale(SCALES[saved.y])
 			return
 
@@ -77,6 +91,40 @@ func _recalibrate() -> void:
 	_results.clear()
 	_scale_index = 0
 	_trial()
+
+func _effects(full:bool) -> void:
+	_high=full
+	lighting.quality(full)
+
+# Require two bad windows. Ignore isolated hitches, pauses and hidden tabs.
+# Keep reductions for this session to avoid oscillating mid-corner.
+func watch(racing:bool) -> void:
+	if not racing or testing or (_quality!=2 and scale_option!=0) or _document.hidden:
+		_last_frame=0
+		_watch_time=0.
+		_frames=0
+		_slow_windows=0
+		return
+	var now:=Time.get_ticks_usec()
+	var dt:=(now-_last_frame)*.000001
+	_last_frame=now
+	if dt>.4 or dt<=0.: return
+	if _cooldown>0.:
+		_cooldown-=dt
+		return
+	_watch_time+=minf(dt,.1)
+	_frames+=1
+	if _watch_time<1.5: return
+	_slow_windows=_slow_windows+1 if _frames/_watch_time<target*.88 else 0
+	_watch_time=0.
+	_frames=0
+	if _slow_windows<2: return
+	_slow_windows=0
+	_cooldown=5.
+	if _quality==2 and _high: _effects(false)
+	elif scale_option==0:
+		var idx:=SCALES.find(scale)
+		if idx>=0 and idx+1<SCALES.size(): _apply_scale(SCALES[idx+1])
 
 func _apply_scale(value: float) -> void:
 	scale = value
@@ -115,6 +163,12 @@ func tick(sample_scene: bool) -> void:
 	for goal in _options:
 		if not _results.has(goal) and fps >= (45. if goal==45 else goal*.94) and p90 <= 1.25/goal:
 			_results[goal] = scale
+	# Try lighter effects at native resolution before sacrificing sharpness.
+	if _quality==2 and _high and scale==1. and not _results.has(_options[0]):
+		_effects(false)
+		_results.clear()
+		_trial()
+		return
 	_scale_index += 1
 	if _results.has(_options[0]) or _scale_index == SCALES.size():
 		_finish()
@@ -134,12 +188,13 @@ func _finish() -> void:
 	testing = false
 	var cache := ConfigFile.new()
 	cache.load(PATH)
-	cache.set_value("tests", _key, Vector3i(target,SCALES.find(scale),measured))
+	cache.set_value("tests", _key, Vector4i(target,SCALES.find(scale),measured,int(_high)))
 	if cache.save(PATH)==OK: preload("res://scripts/profile.gd").sync_web()
 	print("WEB DISPLAY ", target, " FPS @ ", roundi(scale*100.), "% ", window.size)
 
 func status() -> String:
-	if testing: return "正在测试画质…  %d%%"%roundi(scale*100.)
+	if testing: return "正在测试清晰度…  %d%%"%roundi(scale*100.)
 	var label := "目标 %d FPS  ·  3D %d%%"%[target,roundi(scale*100.)]
-	if measured>0: label += "  ·  测试 %d FPS"%measured
+	label += "  ·  特效"+("高" if _high else "中")
+	if measured>0: label += "  ·  首测 %d FPS"%measured
 	return label
