@@ -545,13 +545,13 @@ func _settings() -> void:
 		var r:=_region(CACHE_ROW)
 		var focused:=index==CACHE_ROW
 		var asking:=confirm_until>age
-		var label:="确认清除" if asking else "清除资源缓存"
+		var label:="确认清空" if asking else "清空资源缓存"
 		var hint:="保留存档和设置，下次启动需重新加载资源" if asking or focused else ""
 		if cache_requested and not asking:
 			match JavaScriptBridge.get_interface("window").neonCache.state:
-				"busy": label="正在清除…"
-				"done": hint="资源缓存已清除，存档和设置已保留"
-				"failed": hint="缓存清除失败，请重试"
+				"busy": label="正在清空…"
+				"done": hint="资源缓存已清空，存档和设置已保留"
+				"failed": hint="缓存清空失败，请重试"
 		var ink:=P if asking else C
 		_bar(r.position.x,933,r.size.x-12.,68,ink if focused else Color(A,.96))
 		_txt(label,r.get_center().x,978,26,DARK if focused else W,face,.5)
