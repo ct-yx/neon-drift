@@ -298,7 +298,8 @@ func _prime_rendering() -> void:
 	for part: Node3D in [camera,road,laser.beam,racer.shell,gate.mesh,gate.veil,wall.panel]:
 		part.force_update_transform()
 	vistas.prime()
-	RenderingServer.force_draw(false,0.)
+	if web_display: _prime_web_effects()
+	else: RenderingServer.force_draw(false,0.)
 	vistas.reset_view()
 	racer.shell.transparency = 0.
 	racer.root.hide()
@@ -307,6 +308,33 @@ func _prime_rendering() -> void:
 	road.reset(ROUTE_SEED)
 	camera.follow(road.course,0.,0.,0.,0.,0.)
 	sky.advance(0.,0.,camera.fov,road.course,road.center)
+
+# Draw the first-use effects before the audio clock starts. A single tiny
+# surface per shader is enough to request both WebGL lighting variants.
+func _prime_web_effects() -> void:
+	var probes := Node3D.new()
+	camera.add_child(probes)
+	probes.position = Vector3(0.,0.,-6.)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(.08,.08)
+	for shader in [preload("res://shaders/stage_light.gdshader"),
+			preload("res://shaders/slipstream.gdshader"),preload("res://shaders/impact_spark.gdshader"),
+			preload("res://shaders/night_coat.gdshader"),preload("res://shaders/night_core.gdshader"),
+			preload("res://shaders/crystal.gdshader"),preload("res://shaders/sky_deck.gdshader"),
+			preload("res://shaders/launch_surface.gdshader")]:
+		var probe := MeshInstance3D.new()
+		probe.mesh = quad
+		probe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		probe.material_override = preload("res://scripts/geometry.gd").paint(shader)
+		probes.add_child(probe)
+		probe.force_update_transform()
+	RenderingServer.force_draw(false,0.)
+	var light := OmniLight3D.new()
+	light.omni_range = 45.
+	probes.add_child(light)
+	light.force_update_transform()
+	RenderingServer.force_draw(false,0.)
+	probes.free()
 
 func _intro() -> void:
 	_enter(Phase.INTRO)

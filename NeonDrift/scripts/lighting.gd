@@ -85,7 +85,9 @@ func setup(root) -> void:
 	shafts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	shafts.extra_cull_margin = 800.
 	game.camera.add_child(shafts)
-	for i in 4:
+	# WebGL specializes programs for each light combination. Use the existing
+	# neon point lights in tunnels instead of switching shadowed spots per tile.
+	for i in (0 if OS.has_feature("web") else 4):
 		var spot := SpotLight3D.new()
 		spot.name = "CrossLight%d"%i
 		spot.light_bake_mode = Light3D.BAKE_DISABLED
@@ -423,7 +425,7 @@ func illuminate(s: float, time: float) -> void:
 		key.light_color=key.light_color.lerp(Color("ffdb99"),cue.z*.6)
 	key.light_specular = .042*(1.-tunnel)*(1.-wet)*(1.-.56*reveal)*(1.-.82*palette.y)
 	key.light_specular*=1.-.84*course.fan(s)
-	key.shadow_enabled = tunnel<.98
+	key.shadow_enabled = OS.has_feature("web") or tunnel<.98
 	env.volumetric_fog_density = .00138+.0021*tunnel+.0024*wet
 	if course.district(s): env.volumetric_fog_density*=1.-.58*Track.window(s,34800.,35150.,39300.,39650.)
 	env.ambient_light_energy = .32-.15*tunnel+.045*wet+flash*.36

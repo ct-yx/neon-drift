@@ -178,7 +178,7 @@
 
         function showDownloadProgress(current, total) {
             const isStarting = total > 0 && current >= total;
-            const message = isStarting ? '正在校验并启动游戏…'
+            const message = isStarting ? '正在校验资源并预载光影，首次启动可能较久…'
                 : readingLocal.size && !downloading.size ? '正在读取本地缓存…'
                 : readingLocal.size ? '正在读取缓存并下载更新…' : '正在下载游戏资源…';
             if (phase.textContent !== message) phase.textContent = message;
@@ -324,6 +324,7 @@
                     }, controller.signal);
                     if (transfer !== controller) return;
                     engine.copyToFS('/' + file,bytes);
+                    title.textContent = name + ' · 正在准备赛道…';
                     this.path = '/' + file;
                     this.state = 'ready';
                 };
