@@ -52,6 +52,6 @@ python3 -m http.server 8776 --bind 127.0.0.1 --directory Build/Web
 
 存档独立保存在 IndexedDB。清除整个站点的数据会同时删除本机存档和资源。网页入口仍需联网访问。
 
-合并网页版修改时，在原工程根目录执行 `git apply NeonDrift/shaders/night_coat.gdshader.patch`，以减少静态场景的 WebGL 实例参数占用。
+合并网页版修改时，在原工程根目录执行 `git apply NeonDrift/shaders/night_coat.gdshader.patch`，以减少静态场景的 WebGL 实例参数占用。再执行 `git apply --unidiff-zero NeonDrift/scripts/night_art.gd.patch`，让镜像车和尾焰复用独立的渲染节点。
 
 网页全屏通过 F11 或设置切换。在浏览器支持并允许锁定 Esc 时，短按 Esc 用于暂停和返回。结算页也可直接点返回。

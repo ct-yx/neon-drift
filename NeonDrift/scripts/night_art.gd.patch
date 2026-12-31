@@ -1,0 +1,32 @@
+diff --git a/NeonDrift/scripts/night_art.gd b/NeonDrift/scripts/night_art.gd
+index 48e6d88..b5c0bc9 100644
+--- a/NeonDrift/scripts/night_art.gd
++++ b/NeonDrift/scripts/night_art.gd
+@@ -17,0 +18,4 @@ var pool:Array[MeshInstance3D]=[]
++# Keep mirror cars and exhaust on stable nodes. Reassigning an animated
++# override across scenery slots exhausts the WebGL instance buffer.
++var reflections:Dictionary[StringName,Array]={}
++var reflected:Dictionary[StringName,int]={}
+@@ -129,0 +134,17 @@ func place(id:StringName,at:Transform3D,animation:=Vector4.ZERO,override:Materia
++	if race==5 and override!=null and OS.has_feature("web"):
++		if not reflections.has(id): reflections[id]=[]
++		var slots:Array=reflections[id]
++		var index:int=reflected.get(id,0)
++		if index==slots.size():
++			var node:=MeshInstance3D.new()
++			node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++			node.mesh=f.batch[id]
++			node.material_override=override
++			add_child(node)
++			slots.append(node)
++		var mirror:MeshInstance3D=slots[index]
++		mirror.transform=at
++		mirror.set_instance_shader_parameter("anim",animation)
++		mirror.show()
++		reflected[id]=index+1
++		return mirror
+@@ -147,0 +169,4 @@ func _end() -> void:
++	for id in reflections:
++		var slots:Array=reflections[id]
++		for j in range(reflected.get(id,0),slots.size()): slots[j].hide()
++		reflected[id]=0
