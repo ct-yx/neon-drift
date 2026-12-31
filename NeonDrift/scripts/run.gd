@@ -212,6 +212,8 @@ func _ready() -> void:
 	if OS.has_feature("web"):
 		web_display = WebDisplay.new()
 		web_display.setup(get_window(),lighting)
+		fps_window = JavaScriptBridge.get_interface("window")
+		RenderingServer.frame_post_draw.connect(_on_drawn)
 		fullscreen_callback = JavaScriptBridge.create_callback(_sync_fullscreen)
 		JavaScriptBridge.get_interface("document").addEventListener("fullscreenchange",fullscreen_callback)
 		_sync_fullscreen([])
@@ -219,7 +221,7 @@ func _ready() -> void:
 	halo.bind(sky.layers,road,vistas.river)
 	halo.targets.append(night.art.music.synth)
 	if DisplayServer.get_name()!="headless":
-		DisplayServer.set_icon(ui._art("icon_256.png").get_image())
+		if not web_display: DisplayServer.set_icon(ui._art("icon_256.png").get_image())
 		_prime_rendering()
 	var n := args.find("--chapter")
 	film_auto = demo and check_id in ["solar_release","solar_smoke"]
@@ -1128,14 +1130,14 @@ func _autopilot() -> float:
 	return clampf((target-pilot.lateral)*.48-pilot.velocity*.023,-1.,1.)
 
 var credit_visible := true
-var fps_update := 0
+var fps_window: JavaScriptObject
+
+func _on_drawn() -> void:
+	if profile.settings.show_fps: fps_window.neonDrawn()
 
 
 func _process(_delta: float) -> void:
 	if web_display:
-		if profile.settings.show_fps and Time.get_ticks_msec()>=fps_update:
-			fps_update=Time.get_ticks_msec()+400
-			JavaScriptBridge.get_interface("document").getElementById("fps").textContent = "%d FPS"%Engine.get_frames_per_second()
 		var show_credit:bool = not loading_stage and not ui.gallery.opened and ui.page in [&"intro",&"menu"]
 		if show_credit!=credit_visible:
 			credit_visible = show_credit

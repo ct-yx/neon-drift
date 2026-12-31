@@ -101,6 +101,11 @@ js = js.replace(hook, 'if (window.neonBoot && (file === "index.pck" || file === 
 audio_hook = "GodotAudio.ctx=ctx;"
 assert js.count(audio_hook) == 1, 'Review Godot audio initialization after upgrading'
 js = js.replace(audio_hook, audio_hook + "window.neonAudio?.(ctx);")
+# The loader hands off immutable PCK bytes. MEMFS can retain the view
+# instead of slicing a second 230 MiB copy just before callMain.
+write = 'FS.writeFile(path,new Uint8Array(buffer))'
+assert js.count(write) == 1 and 'opts.canOwn' in js and 'if(canOwn){node.contents=buffer.subarray' in js
+js = js.replace(write, 'FS.writeFile(path,buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer),{canOwn:path.endsWith(".pck")})')
 loader.write_text(js)
 version = hashlib.sha256(loader.read_bytes()).hexdigest()[:12]
 page = page.replace('src="index.js"', f'src="index.js?v={version}"')

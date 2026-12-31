@@ -37,7 +37,7 @@ func _name(i:int) -> String:
 	return Book.NAMES[i/2] if i%2==0 else Book.LINKS[i/2]
 
 func _key(ui) -> String:
-	return ui.game.controls.hint("Y","F6")
+	return ui.game.controls.hint("Y","G" if OS.has_feature("web") else "F6")
 
 func _button(ui) -> Rect2:
 	match ui.page:
@@ -108,7 +108,8 @@ func handle(ui,event:InputEvent) -> bool:
 	var click:bool=event is InputEventMouseButton and event.pressed
 	var p:=Vector2.ZERO
 	if click:p=event.position*SCREEN/ui.size.max(Vector2.ONE)
-	if key==KEY_F6 or b==JOY_BUTTON_Y:
+	if key in [KEY_F6,KEY_G] and (event.echo or event.ctrl_pressed or event.meta_pressed or event.alt_pressed): return false
+	if key in [KEY_F6,KEY_G] or b==JOY_BUTTON_Y:
 		if opened:_back(ui,true)
 		else:_activate(ui)
 		return true

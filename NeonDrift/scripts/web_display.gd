@@ -32,11 +32,14 @@ var _samples: Array[float] = []
 var _elapsed := 0.
 var _warmup := .25
 var _previous := 0
+var _ios := false
 var _document: JavaScriptObject
 
 func setup(view: Window, lights) -> void:
 	lighting=lights
 	window = view
+	_ios = bool(JavaScriptBridge.get_interface("window").neonIOS)
+	if _ios: window.scaling_3d_scale = .70
 	_document = JavaScriptBridge.get_interface("document")
 	window.size_changed.connect(_recalibrate)
 
@@ -58,7 +61,7 @@ func _recalibrate() -> void:
 	if not _active: return
 	var browser_rate = JavaScriptBridge.eval("window.neonDriftRefreshRate || 60")
 	refresh = 120 if float(browser_rate) >= 112. else 60
-	var new_key := "v4-%dx%d-%d-%d-%d" % [window.size.x, window.size.y, refresh, fps_option, _quality]
+	var new_key := ("ios-v1-" if _ios else "v4-") + "%dx%d-%d-%d-%d" % [window.size.x, window.size.y, refresh, fps_option, _quality]
 	if _key == new_key: return
 	_key = new_key
 	_effects(_quality!=0)
@@ -89,7 +92,8 @@ func _recalibrate() -> void:
 	testing = true
 	_rates.clear()
 	_results.clear()
-	_scale_index = 0
+	# Avoid allocating a supersampled render target on high-DPI phones.
+	_scale_index = 1 if _ios else 0
 	_trial()
 
 func _effects(full:bool) -> void:
@@ -194,7 +198,7 @@ func _finish() -> void:
 
 func status() -> String:
 	if testing: return "正在测试清晰度…  %d%%"%roundi(scale*100.)
-	var label := "目标 %d FPS  ·  3D %d%%"%[target,roundi(scale*100.)]
+	var label := "画质目标 %d FPS  ·  3D %d%%"%[target,roundi(scale*100.)]
 	label += "  ·  特效"+("高" if _high else "中")
 	if measured>0: label += "  ·  首测 %d FPS"%measured
 	return label

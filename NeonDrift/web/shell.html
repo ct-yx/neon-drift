@@ -199,7 +199,16 @@
             skyline.append(tower);
         }
     </script>
-    <script src="$GODOT_URL"></script>
+    <script>
+        const engineReady = new Promise((resolve,reject) => {
+            const script = document.createElement('script');
+            script.src="$GODOT_URL";
+            const timer=setTimeout(()=>reject(new Error('引擎连接超时，请检查网络并重试。')),45000);
+            script.onload = () => { clearTimeout(timer); resolve(); };
+            script.onerror = () => reject(new Error('游戏启动脚本下载失败。'));
+            document.head.append(script);
+        });
+    </script>
     <script>
         const loading = document.getElementById('loading');
         const phase = document.getElementById('loading-phase');
@@ -248,7 +257,7 @@
             rateTimer = setInterval(() => {
                 const now = performance.now();
                 const rate = count / (now-lastSample);
-                const text = receiving.size+" 路接收 · "+(rate>=1000 ? (rate/1000).toFixed(2)+' MB/s' : Math.round(rate)+' KB/s');
+                const text = !count ? '等待资源响应…' : receiving.size+" 路接收 · "+(rate>=1000 ? (rate/1000).toFixed(2)+' MB/s' : Math.round(rate)+' KB/s');
                 if (chapter) chapterPhase.textContent = '下载资源 · '+text;
                 else speed.textContent = text;
                 count = 0;
@@ -310,9 +319,10 @@
                         keep.add(key.url);
                     }
                 }
-                await Promise.all(keys.filter(key => !keep.has(key.url)).map(key => cache.delete(key)));
+                await Promise.allSettled(keys.filter(key => !keep.has(key.url)).map(key => cache.delete(key)));
                 return cache;
-            } catch {
+            } catch (error) {
+                console.warn('本地资源缓存不可用',error);
                 return null;
             }
         }
@@ -334,7 +344,7 @@
         };
 
         // Only a silent connection times out. A slow transfer can take minutes per block.
-        async function receive(url, signal, consume, reload=false) {
+        async function receive(url, signal, consume, reload=false, range=null, firstByteMs=45000) {
             const controller = new AbortController();
             const abort = () => controller.abort();
             let timer;
@@ -345,8 +355,13 @@
             signal?.throwIfAborted();
             signal?.addEventListener('abort',abort);
             try {
-                touch();
-                const response = await fetch(url,{signal:controller.signal,cache:reload?'reload':'default'});
+                timer = setTimeout(abort, firstByteMs);
+                trackNetwork(0,!!signal);
+                const response = await fetch(url,{
+                    signal:controller.signal, cache:reload?'reload':'default',
+                    headers:range ? {Range:range} : {}
+                });
+                if (range && response.status!==206) throw new Error('服务器未返回指定区间');
                 if (!response.ok) throw new Error('HTTP '+response.status);
                 const stream = response.body.pipeThrough(new TransformStream({
                     transform(chunk,out) {
@@ -372,9 +387,8 @@
                 throw new Error('资源校验失败');
         }
 
-        async function readPack(response, size, digest, update, signal) {
+        async function readPack(response, size, digest, update, signal, data=new Uint8Array(size)) {
             if (!response.ok) throw new Error('HTTP ' + response.status);
-            const data = new Uint8Array(size);
             let offset = 0;
             const reader = response.body.getReader();
             try {
@@ -399,11 +413,11 @@
             return data;
         }
 
-        async function loadResource(entry, progress, signal) {
+        async function loadResource(entry, progress, signal, cached) {
             const [file, size, hash, blocks] = entry;
             const key = cacheKey(entry);
             const cache = await resourceCache;
-            const cached = cache && await cache.match(key).catch(() => null);
+
             if (cached) {
                 try {
                     return await readPack(cached, size, blocks || hash, n => progress(n, true), signal);
@@ -469,6 +483,8 @@
         }
 
         // Engine blocks retain their adaptive queue. PCK workers have a separate limit.
+        window.neonIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+            (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
         const link = navigator.connection;
         const ceiling = link?.saveData || /2g/.test(link?.effectiveType) ? 2 : 5;
         let limit = 2, busy = 0;
@@ -479,14 +495,17 @@
                 queue.shift()();
             }
         }
-        async function downloadBlock(url, size, hash, update, independent, signal) {
+        async function downloadBlock(url, size, hash, update, independent, signal, file, offset) {
             for (let attempt=0; ;attempt++) {
                 if (!independent) await new Promise(resolve=>{queue.push(resolve); dispatch();});
                 const start = performance.now();
                 try {
-                    const part = await receive(url,signal,stream => readPack(
-                        new Response(stream.pipeThrough(new DecompressionStream('gzip'))),
-                        size,hash,update,signal),attempt>0);
+                    // A cold CDN block can stall while the original file is already cached.
+                    const range = attempt===1 ? 'bytes='+offset+'-'+(offset+size-1) : null;
+                    if (range) console.info('尝试整包区间',file,range);
+                    const part = await receive(range ? new URL(file,document.baseURI).href : url,signal,stream => readPack(
+                        new Response(range ? stream : stream.pipeThrough(new DecompressionStream('gzip'))),
+                        size,hash,update,signal),attempt===2,range,[12000,20000,45000][attempt]);
                     if (independent) return part;
                     const elapsed = performance.now()-start;
                     if (elapsed<3000) limit = Math.min(ceiling,limit+1);
@@ -505,8 +524,10 @@
         async function loadBlocks(entry, progress, signal) {
             const [file,size,,hashes,step=blockSize] = entry;
             const cache = await resourceCache;
-            if (!hashes || !window.DecompressionStream ||
-                (cache && await cache.match(cacheKey(entry)).catch(()=>null))) return loadResource(signal ? entry.slice(0,3) : entry,progress,signal);
+            const started = performance.now();
+            const whole = cache && await cache.match(cacheKey(entry)).catch(()=>null);
+            if (!hashes || !window.DecompressionStream || whole)
+                return loadResource(signal ? entry.slice(0,3) : entry,progress,signal,whole);
             if (cache && legacy.has(file)) {
                 await migrate(cache,legacy.get(file),hashes,progress).catch(()=>{});
                 await cache.delete(legacy.get(file)).catch(()=>{});
@@ -514,7 +535,7 @@
             const data = new Uint8Array(size);
             const counts = new Uint32Array(hashes.length);
             const mainPack = file==='index.pck';
-            let network = false;
+            let misses = 0, writeErrors = 0;
             let total = 0;
             function report(i,n,local=false) {
                 if (n<=counts[i]) return;
@@ -524,11 +545,11 @@
             }
             const view = i => data.subarray(i*step,(i+1)*step);
             async function save(i) {
-                if (cache) await cache.put(blockKey(hashes[i]),new Response(view(i))).catch(()=>{});
+                if (cache) await cache.put(blockKey(hashes[i]),new Response(view(i))).catch(()=>{ writeErrors++; });
             }
 
             // Fetch independent compressed PCK blocks immediately, even on a cold start.
-            const workers = ceiling===2 ? 2 : signal ? 4 : mainPack ? 8 : ceiling;
+            const workers = ceiling===2 ? 2 : window.neonIOS ? 4 : signal ? 4 : mainPack ? 8 : ceiling;
             let next = 0, failed;
             async function worker() {
                 while (!failed && next<hashes.length) {
@@ -538,7 +559,7 @@
                     const hit = cache && await cache.match(url).catch(()=>null);
                     if (hit) {
                         try {
-                            target.set(await readPack(hit,target.length,hash,()=>{},signal));
+                            await readPack(hit,target.length,hash,n=>report(i,n,true),signal,target);
                             report(i,target.length,true);
                             continue;
                         } catch (error) {
@@ -546,16 +567,18 @@
                             await cache.delete(url).catch(()=>{});
                         }
                     }
-                    network = true;
+                    misses++;
                     progress(Math.min(total,size-1),false);
-                    target.set(await downloadBlock(url,target.length,hash,n=>report(i,n),mainPack || !!signal,signal));
+                    target.set(await downloadBlock(url,target.length,hash,n=>report(i,n),mainPack || !!signal,signal,file,i*step));
                     await save(i);
                 }
             }
             // Finish in-flight checkpoints before Godot retries this preload.
             await Promise.all(Array.from({length:workers},()=>worker().catch(error=>{failed=error;})));
             if (failed) throw failed;
-            progress(size,!network);
+            if (writeErrors) console.warn(file,'未能缓存分片',writeErrors);
+            console.info(file,'缓存命中',hashes.length-misses,'需获取',misses,'耗时',Math.round(performance.now()-started),'ms');
+            progress(size,!misses);
             return data;
         }
 
@@ -566,6 +589,8 @@
                 (local ? readingLocal : downloading).add(file);
                 status.loaded = Math.max(status.loaded || 0,n);
             });
+            readingLocal.delete(file);
+            downloading.delete(file);
             status.done = true;
             return raw ? new Response(data, {headers:{'Content-Type':'application/wasm'}}) : data.buffer;
         };
@@ -740,9 +765,43 @@
             return {width:shot.width,height:shot.height,
                 pixels:()=>ctx.getImageData(0,0,shot.width,shot.height).data.buffer};
         };
-        window.neonFps = enabled => { document.getElementById('fps').hidden = !enabled; };
+        const fps = document.getElementById('fps');
+        let pendingFrame=null, sampleStart=null, drawn=0;
+        function resetFps() {
+            if (pendingFrame!==null) cancelAnimationFrame(pendingFrame);
+            pendingFrame=sampleStart=null;
+            drawn=0;
+            fps.textContent='— FPS';
+        }
+        document.addEventListener('visibilitychange',resetFps);
+        window.neonFps = enabled => {
+            if (fps.hidden===enabled) resetFps();
+            fps.hidden=!enabled;
+        };
+        // Count at most one completed game draw per browser refresh.
+        function countDraw(now) {
+            pendingFrame=null;
+            if (sampleStart===null) { sampleStart=now; return; }
+            drawn++;
+            const elapsed=now-sampleStart;
+            if (elapsed<500) return;
+            fps.textContent=Math.round(1000*drawn/elapsed)+' FPS';
+            drawn=0;
+            sampleStart=now;
+        }
+        window.neonDrawn = () => {
+            if (!fps.hidden && !document.hidden && pendingFrame===null)
+                pendingFrame=requestAnimationFrame(countDraw);
+        };
+        window.addEventListener('keydown',event=>{
+            if (event.code==='F6' && document.activeElement.id==='canvas' &&
+                !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) event.preventDefault();
+        },true);
         async function startGame() {
             try {
+                phase.textContent = '正在连接并加载引擎…';
+                await engineReady;
+                const started = performance.now();
                 if (typeof Engine === 'undefined') throw new Error('游戏启动脚本下载失败。');
                 const missing = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED });
                 if (missing.length > 0) throw new Error(`此浏览器缺少游戏所需功能：${missing.join('、')}`);
@@ -750,6 +809,7 @@
                 engine = new Engine($GODOT_CONFIG);
                 await engine.startGame({ onProgress: showDownloadProgress });
                 stopRate();
+                console.info('引擎启动总耗时（含资源）',Math.round(performance.now()-started),'ms');
                 loading.remove();
                 window.neonAudioReady?.();
             } catch (error) {

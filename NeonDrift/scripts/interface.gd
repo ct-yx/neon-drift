@@ -11,10 +11,11 @@ const SCREEN := Vector2(1920,1080)
 const Book = preload("res://scripts/story.gd")
 const ROOT := ["故事模式","操作说明","设置","退出游戏"]
 const BREAK := ["继续疾驰","重新开始","设置","返回主菜单"]
-const OPT := ["主音量","音乐音量","音效音量","语音播报","震屏强度","全屏显示","特效质量","目标帧率","显示清晰度","操作方式","对手难度","显示帧率"]
+const OPT := ["主音量","音乐音量","音效音量","语音播报","震屏强度","全屏显示","特效质量","画质目标帧率","显示清晰度","操作方式","对手难度","显示帧率"]
 const OPTIONS := [0,1,2,6,3,4,5,7,8,9,10,11] # Profile order, including the existing fullscreen shortcut.
 const CHOICES := [["关","开"],["关","中","强"],["窗口","全屏"],["中","高","自动"],["自动","45","60","120"],["自动","70%","85%","100%","125%"],["自动","键鼠","触屏","手柄"],["弱","中","强"],["关","开"]]
 const CACHE_ROW := 12
+var locked_until := 0.
 var confirm_until := 0.
 var cache_requested := false
 const VOICE_ROW := 3
@@ -95,6 +96,7 @@ func open(next: StringName, selected := 0) -> void:
 	gallery.opened=false
 	banter.open(self,next)
 	page = next
+	locked_until=0.
 	confirm_until=0.
 	cache_requested=false
 	closing = 0.
@@ -154,6 +156,7 @@ func _count() -> int:
 
 func _focus(which: int) -> void:
 	if index==which: return
+	locked_until=0.
 	confirm_until=0.
 	if page==&"settings" and abs(which-index)>1: slide=which
 	banter.focus(self,which)
@@ -218,7 +221,9 @@ func _accept() -> void:
 					else: get_tree().quit()
 		&"chapters":
 			if index==9: _back()
-			elif index>=game.profile.unlocked_races: Audio.play_once(&"ui_back")
+			elif index>=game.profile.unlocked_races:
+				locked_until=age+1.4
+				Audio.play_once(&"ui_back")
 			elif index%2: game.begin_express(index/2,game.film_auto,0.)
 			else: game.begin_story(index/2,game.film_auto)
 		&"retry":
@@ -905,8 +910,10 @@ func _chapters() -> void:
 		var y:=r.position.y
 		var city:=i/2
 		var link:=i%2==1
-		var active:=i==index
 		var available:bool=i<profile.unlocked_races
+		var active:=i==index and available
+		var blocked:=not available and i==index and age<locked_until
+		if blocked: x+=sin((locked_until-age)*48.)*maxf(0.,locked_until-age-1.1)*18.
 		var ink:Color=[Color("5cffc6"),Color("ffb95e"),Color("fc88d9"),Color("ff936f")][city] if link else Book.COLORS[city]
 		if not available: ink=ink.lerp(M,.45).darkened(.26)
 		var best:Dictionary=profile.link_records[city] if link else profile.records[city]
@@ -924,9 +931,11 @@ func _chapters() -> void:
 		_txt("决战" if i==8 else ("城际赛" if link else "城市赛"),x+236,y+43,20,ink,face)
 		_txt(Book.LINKS[city] if link else Book.NAMES[city],x+169,y+99,42,W if available else M,display)
 		if not available:
-			draw_arc(Vector2(x+185,y+139),7.,PI,TAU,16,M,3.,true)
-			draw_rect(Rect2(x+175,y+138,20,14),M)
-			_txt("完成第 %02d 关解锁"%i,x+209,y+153,21,M,face)
+			var hint:=Color("ffb95e") if blocked else (W if i==index else M)
+			if i==index: _bar(x,y,24,r.size.y,hint,21.)
+			draw_arc(Vector2(x+185,y+139),7.,PI,TAU,16,hint,3.,true)
+			draw_rect(Rect2(x+175,y+138,20,14),hint)
+			_txt("完成第 %02d 关解锁"%i,x+209,y+153,21,hint,face)
 		elif best.is_empty():
 			_txt("开始" if active else "已解锁",x+174,y+153,23,ink,face)
 		else:
