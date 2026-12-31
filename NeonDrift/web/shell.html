@@ -450,7 +450,7 @@
             }
         }
 
-        // Both preloads share slots. Grow only when blocks arrive quickly.
+        // Engine blocks retain their adaptive queue. PCK workers have a separate limit.
         const link = navigator.connection;
         const ceiling = link?.saveData || /2g/.test(link?.effectiveType) ? 2 : 5;
         let limit = 2, busy = 0;
@@ -461,24 +461,24 @@
                 queue.shift()();
             }
         }
-        async function downloadBlock(url, size, hash, update) {
+        async function downloadBlock(url, size, hash, update, mainPack) {
             for (let attempt=0; ;attempt++) {
-                await new Promise(resolve=>{queue.push(resolve); dispatch();});
+                if (!mainPack) await new Promise(resolve=>{queue.push(resolve); dispatch();});
                 const start = performance.now();
                 try {
                     const part = await receive(url,null,stream => readPack(
                         new Response(stream.pipeThrough(new DecompressionStream('gzip'))),
                         size,hash,update),attempt>0);
+                    if (mainPack) return part;
                     const elapsed = performance.now()-start;
                     if (elapsed<3000) limit = Math.min(ceiling,limit+1);
                     else if (elapsed>12000) limit = Math.max(2,limit-1);
                     return part;
                 } catch (e) {
-                    limit = 2;
+                    if (!mainPack) limit = 2;
                     if (attempt>=2) throw e;
                 } finally {
-                    busy--;
-                    dispatch();
+                    if (!mainPack) { busy--; dispatch(); }
                 }
                 await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)));
             }
@@ -495,7 +495,7 @@
             }
             const data = new Uint8Array(size);
             const counts = new Uint32Array(hashes.length);
-            const ready = new Set();
+            const mainPack = file==='index.pck';
             let total = 0;
             function report(i,n,local=false) {
                 if (n<=counts[i]) return;
@@ -505,48 +505,17 @@
             }
             const view = i => data.subarray(i*blockSize,(i+1)*blockSize);
             async function save(i) {
-                ready.add(i);
                 if (cache) await cache.put(blockKey(hashes[i]),new Response(view(i))).catch(()=>{});
             }
 
-            // Cold PCK: one continuous response, checkpointed in the same format
-            // as compressed blocks. WASM stays compressed to save most of its bytes.
-            const keys = cache ? await cache.keys().catch(()=>null) : [];
-            const known = keys && new Set(keys.map(k=>k.url));
-            const cold = known && !hashes.some(h=>known.has(blockKey(h)));
-            if (cold && file==='index.pck' && new URLSearchParams(location.search).get('download')!=='blocks') {
-                progress(0,false);
-                try {
-                    await receive(cacheKey(entry),null,async stream=>{
-                        const reader = stream.getReader();
-                        let offset = 0, index = 0;
-                        while (offset<size) {
-                            const {done,value} = await reader.read();
-                            if (done) throw new Error('主包中断');
-                            data.set(value,offset);
-                            offset += value.length;
-                            while (index<hashes.length) {
-                                const part = view(index);
-                                const n = Math.min(part.length,offset-index*blockSize);
-                                report(index,n);
-                                if (n<part.length) break;
-                                await verify(part,hashes[index]);
-                                await save(index++);
-                            }
-                        }
-                    });
-                } catch (error) {
-                    console.warn('主包中断，按片补齐',error);
-                }
-            }
-
-            let next = 0;
+            // Fetch independent compressed PCK blocks immediately, even on a cold start.
+            const workers = mainPack ? (ceiling===2 ? 2 : 8) : ceiling;
+            let next = 0, failed;
             async function worker() {
-                while (next<hashes.length) {
+                while (!failed && next<hashes.length) {
                     const i=next++;
-                    if (ready.has(i)) continue;
                     const hash=hashes[i], url=blockKey(hash), target=view(i);
-                    const hit = cache && (!known || known.has(url)) && await cache.match(url).catch(()=>null);
+                    const hit = cache && await cache.match(url).catch(()=>null);
                     if (hit) {
                         try {
                             target.set(await readPack(hit,target.length,hash,()=>{}));
@@ -555,11 +524,13 @@
                         } catch { await cache.delete(url).catch(()=>{}); }
                     }
                     progress(total,false);
-                    target.set(await downloadBlock(url,target.length,hash,n=>report(i,n)));
+                    target.set(await downloadBlock(url,target.length,hash,n=>report(i,n),mainPack));
                     await save(i);
                 }
             }
-            await Promise.all(Array.from({length:ceiling},worker));
+            // Finish in-flight checkpoints before Godot retries this preload.
+            await Promise.all(Array.from({length:workers},()=>worker().catch(error=>{failed=error;})));
+            if (failed) throw failed;
             progress(size,!downloading.has(file));
             return data;
         }

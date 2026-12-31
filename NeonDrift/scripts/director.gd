@@ -27,6 +27,12 @@ const COLORS := [Color("47c6ff"),Color("b776ff"),Color("ffad40"),Color("39ffd0")
 const FIELD := 5
 # Indexed by the same grid as Book.DRIVERS and COLORS. Speeds are m/s.
 const CRUISE := [125.,122.,121.,121.,112.]
+const SPORT_CRUISE := [157.,155.,161.,151.,143.]
+const EXPERT_CRUISE := [224.,218.,229.,212.,202.]
+const STEER_RATE := [8.5,11.,15.]
+const CHARGE_SCALE := [1.,.78,.52]
+const GATE_BONUS := [0.,37.,106.]
+const BOOST_BONUS := [0.,36.,111.]
 const LAUNCH := [84.,77.,101.,90.,72.]
 const BRAKE_IN_TURN := [18.,9.,24.,11.,16.]
 const NITRO := [181.,193.,197.,184.,170.]
@@ -112,6 +118,9 @@ class Actor:
 	var block_x := 0.
 	var block_left := 0.
 	var block_wait := 0.
+	var plan_left := 0.
+	var plan_x := 0.
+	var traffic_cap := INF
 
 class Item:
 	var mesh: MeshInstance3D
@@ -376,6 +385,9 @@ func reset(state: Arcade, seed_value: int, chapter := -1, from_station:=0.) -> v
 		e.strip_left=0.
 		e.block_left=0.
 		e.block_wait=0.
+		e.plan_left=0.
+		e.plan_x=GRID_X[e.grid]
+		e.traffic_cap=INF
 	var start:=maxf(from_station,origin+(Book.START if act==0 else 0.))
 	if act!=4:
 		for e in rivals:
@@ -708,6 +720,62 @@ func nearest(s: float) -> Actor:
 				first = e
 	return first
 
+# Sample the preferred racing line and five alternatives at 8–12 Hz.
+# A hazard stores lateral position, clearance, time to contact and speed.
+func _plan_line(e:Actor,preferred:float,x:float,expert:bool) -> void:
+	var horizon:=1.55 if expert else 1.12
+	var steer:=float(STEER_RATE[difficulty])
+	var hazards:Array[Vector4]=[]
+	for car in actors:
+		if car==e or not car.active or not car.live or absf(car.deck-e.deck)>1.5 or car.finish_time<INF: continue
+		var dist:=car.s-e.s
+		if dist< -8.: continue
+		var pace:=car.pace if car.grid>=0 else car.ratio*player_speed
+		var eta:=maxf(0.,dist-9.)/maxf(1.,e.pace-pace)
+		if eta>horizon: continue
+		var centre:=car.x
+		if car.kind==&"laser":
+			if car.portal:
+				preferred=car.x
+				continue
+			if act==2:
+				var phase:=beat+eta/.445
+				if fposmod(phase,4.)>=3.: continue
+				centre=car.direction*laser_x(phase,4.6)
+			elif car.sweep_time>=0.:
+				centre=car.direction*laser_x(car.sweep_time+eta,car.sweep_rate)
+		elif car.kind==&"patrol" and car.turn_time>=0.:
+			centre=lerpf(car.from_x,car.to_x,smoothstep(1.,2.21,car.turn_time+eta))
+		hazards.append(Vector4(centre,car.half+e.half+.65,eta,pace))
+	var distance:=prev_s-e.s
+	if distance>=-8. and absf(e.deck-pilot.deck)<1.5:
+		var eta:=maxf(0.,distance-10.)/maxf(1.,e.pace-player_speed)
+		if eta<horizon: hazards.append(Vector4(x,BODY_X+e.half+.7,eta,player_speed))
+	var best:=INF
+	var line:=preferred
+	e.traffic_cap=INF
+	for j in 6:
+		var lane:=preferred if j==0 else (j-3)*4.05
+		var cost:=absf(lane-preferred)+.32*absf(lane-e.x)
+		if not hazards.is_empty(): cost+=.68*absf(lane-e.plan_x)
+		var cap:=INF
+		for hazard in hazards:
+			# Hold the chosen passing side unless a new obstacle forces an escape.
+			if hazard.z<.8 and absf(e.plan_x-hazard.x)>=hazard.y and (lane-hazard.x)*(e.plan_x-hazard.x)<0.:
+				cost+=20.
+			var predicted:=move_toward(e.x,lane,steer*maxf(.12,hazard.z))
+			var clearance:=absf(predicted-hazard.x)-hazard.y
+			if clearance<0.:
+				cost+=(38.-clearance*12.)/(.35+hazard.z)
+				if hazard.z<.45: cap=minf(cap,maxf(86.,hazard.w))
+			elif clearance<1.: cost+=3.*(1.-clearance)
+		if cost<best:
+			best=cost
+			line=lane
+			e.traffic_cap=cap
+	e.plan_x=line
+	e.plan_left=.08 if expert else .125
+
 # Only the easy field adjusts its speed to the player.
 func _rival_step(e:Actor,x:float,dt:float) -> void:
 	var i:=e.grid
@@ -717,19 +785,28 @@ func _rival_step(e:Actor,x:float,dt:float) -> void:
 	var load:=minf(1.,absf(bend))
 	var specialist:bool=act>=0 and act<Book.CHALLENGERS.size() and i==Book.CHALLENGERS[act]
 	var desired:=float(CRUISE[i])+maxi(0,act)*2.+(5. if specialist else 0.)-load*float(BRAKE_IN_TURN[i])
+	if difficulty>0:
+		# Independent race pace, with different cornering and launch strengths.
+		var pace:=float(EXPERT_CRUISE[i] if expert else SPORT_CRUISE[i])
+		desired=pace+(7. if specialist else 0.)-load*float(BRAKE_IN_TURN[i])*(.55 if expert else .85)
 	if act==0: desired+=Track.Dusk.downhill(e.s)
 	e.gate_left=maxf(0.,e.gate_left-dt)
 	e.boost_left=maxf(0.,e.boost_left-dt)
 	e.recharge=maxf(0.,e.recharge-dt)
 	var ready:=e.recharge<=0. and e.gate_left<=0.
-	if expert and ready:
-		# Save the charge for a clear exit instead of spending it under FLOW.
-		ready=e.flow_left<=0. and e.strip_left<=0. and absf(route.route_bend(e.s+maxf(150.,e.pace*1.3)))<Track.MAX_CURVATURE*.55
-	if ready and (load<.26 or i==1 and load<.53):
-		e.boost_left=2.35 if specialist else 1.8
-		e.recharge=float(RECHARGE[i])*(.65 if expert else 1.)+e.boost_left
-	if e.gate_left>0.: desired=maxf(desired,Arcade.GATE_SPEED)
-	if e.boost_left>0.: desired=float(NITRO[i])-load*28.
+	if difficulty>0 and ready:
+		var exit_load:=absf(route.route_bend(e.s+maxf(150.,e.pace*1.35)))/Track.MAX_CURVATURE
+		var sprint:=(act>=0 or express>=0) and origin+Book.FINISH-e.s<640.
+		ready=e.traffic_cap==INF and e.flow_left<=0. and e.strip_left<=0. and (sprint or exit_load<.46 or exit_load<load*.7)
+	elif difficulty==0:
+		ready=ready and (load<.26 or i==1 and load<.53)
+	if ready:
+		e.boost_left=(2.35 if specialist else 1.8)+(.7 if expert else 0.)
+		e.recharge=float(RECHARGE[i])*CHARGE_SCALE[difficulty]+e.boost_left
+	if e.gate_left>0.: desired=maxf(desired,Arcade.GATE_SPEED+GATE_BONUS[difficulty])
+	if e.boost_left>0.:
+		var boost:=float(NITRO[i])+float(BOOST_BONUS[difficulty])-load*28.
+		desired=maxf(desired,boost) if difficulty>0 else boost
 	var goal:=clampf(float(GRID_X[i])*.66+bend*4.6,-8.35,8.35)
 	if events and act==3:
 		if i==3:
@@ -762,14 +839,15 @@ func _rival_step(e:Actor,x:float,dt:float) -> void:
 	if e.focus>=100.:
 		e.focus=0.
 		e.flow_left=6.
-	if e.flow_left>0.: desired=maxf(desired,Arcade.FLOW_SPEED*float(STRIP_PACE[i])-load*30.)
-	if e.strip_left>0.: desired=maxf(desired,Arcade.STRIP_SPEED*float(STRIP_PACE[i]))
+	if e.flow_left>0.: desired=maxf(desired,Arcade.FLOW_SPEED*(1. if expert else float(STRIP_PACE[i]))-load*(18. if difficulty>0 else 30.))
+	if e.strip_left>0.:
+		var power:=expert and (e.flow_left>0. or e.boost_left>0.)
+		desired=maxf(desired,Arcade.STRIP_BOOST_SPEED if power else Arcade.STRIP_SPEED*(1. if expert else float(STRIP_PACE[i])))
 	else: desired+=5.*sin(race_clock*(.21+.05*i)+i*1.7)
 	if difficulty==0:
 		desired+=clampf((_catch_up(e,gap,desired)-desired)*.2,-16.,6.)
-	elif expert:
-		# Keep individual pilot differences and respect the player's boost ceiling.
-		desired=minf(Arcade.STRIP_BOOST_SPEED,desired*1.48)
+	else:
+		desired=minf(Arcade.STRIP_BOOST_SPEED,desired)
 	# Leave the grid in lane, then choose a line through pickups and traffic.
 	# Leave the practice cells for the player even after a late launch.
 	var practice:=act==0 and e.s<Track.FAN
@@ -793,34 +871,40 @@ func _rival_step(e:Actor,x:float,dt:float) -> void:
 				e.block_wait=4.
 				blocks+=1
 		if e.block_left>0. and gap>9. and lane_play: goal=e.block_x
-		for obstacle in actors:
-			if obstacle.grid>=0 or not obstacle.active or e.deck>1.: continue
-			var ahead:=obstacle.s-e.s
-			if ahead< -9. or ahead>maxf(88.,e.pace*(1.15 if expert else .8)): continue
-			if obstacle.kind==&"laser":
-				if obstacle.portal: goal=obstacle.x
-				else:
-					var beam:=obstacle.direction*laser_x(beat+maxf(ahead,0.)/maxf(1.,e.pace)/.445,4.6) if act==2 else obstacle.x
-					goal=-5. if beam>0. else 5.
-			elif absf(obstacle.x-goal)<obstacle.half+1.65:
-				goal=_pass_lane(e.x,obstacle.x)
-			if ahead>0. and ahead<38. and absf(e.x-obstacle.x)<obstacle.half+e.half and obstacle.kind!=&"laser":
-				desired=minf(desired,84.)
-		for other in rivals:
-			if other==e or not other.active or absf(e.deck-other.deck)>2.: continue
-			var ahead:=other.s-e.s
-			if ahead>12. and ahead<75. and absf(e.x-other.x)<2.2:
-				desired=maxf(desired,maxf(144.,other.pace+6.))
-			if ahead> -7. and ahead<25. and absf(other.x-goal)<3.:
-				goal=_pass_lane(e.x,other.x)
-			# Rivals fight each other too: cover a faster car closing behind.
-			elif ahead< -9. and ahead> -45. and other.pace>e.pace+3. and absf(other.x-e.x)<3.6:
-				goal=lerpf(goal,other.x,.6*float(AGGRESSION[i]))
-		# Sit in the player's wake, then pull out to pass.
-		if difficulty==0 and gap< -12. and gap> -75. and absf(e.x-x)<2.2 and absf(e.deck-pilot.deck)<1.5:
-			desired=maxf(desired,minf(player_speed+6.,CATCH_CAP))
-		if gap<9. and gap> -25. and absf(goal-x)<3.4 and absf(e.deck-pilot.deck)<2.:
-			goal=_pass_lane(e.x,x)
+		if difficulty>0:
+			e.plan_left-=dt
+			if e.plan_left<=0.: _plan_line(e,goal,x,expert)
+			goal=e.plan_x
+			desired=minf(desired,e.traffic_cap)
+		else:
+			for obstacle in actors:
+				if obstacle.grid>=0 or not obstacle.active or e.deck>1.: continue
+				var ahead:=obstacle.s-e.s
+				if ahead< -9. or ahead>maxf(88.,e.pace*.8): continue
+				if obstacle.kind==&"laser":
+					if obstacle.portal: goal=obstacle.x
+					else:
+						var beam:=obstacle.direction*laser_x(beat+maxf(ahead,0.)/maxf(1.,e.pace)/.445,4.6) if act==2 else obstacle.x
+						goal=-5. if beam>0. else 5.
+				elif absf(obstacle.x-goal)<obstacle.half+1.65:
+					goal=_pass_lane(e.x,obstacle.x)
+				if ahead>0. and ahead<38. and absf(e.x-obstacle.x)<obstacle.half+e.half and obstacle.kind!=&"laser":
+					desired=minf(desired,84.)
+			for other in rivals:
+				if other==e or not other.active or absf(e.deck-other.deck)>2.: continue
+				var ahead:=other.s-e.s
+				if ahead>12. and ahead<75. and absf(e.x-other.x)<2.2:
+					desired=maxf(desired,maxf(144.,other.pace+6.))
+				if ahead> -7. and ahead<25. and absf(other.x-goal)<3.:
+					goal=_pass_lane(e.x,other.x)
+				# Rivals fight each other too: cover a faster car closing behind.
+				elif ahead< -9. and ahead> -45. and other.pace>e.pace+3. and absf(other.x-e.x)<3.6:
+					goal=lerpf(goal,other.x,.6*float(AGGRESSION[i]))
+			# Sit in the player's wake, then pull out to pass.
+			if gap< -12. and gap> -75. and absf(e.x-x)<2.2 and absf(e.deck-pilot.deck)<1.5:
+				desired=maxf(desired,minf(player_speed+6.,CATCH_CAP))
+			if gap<9. and gap> -25. and absf(goal-x)<3.4 and absf(e.deck-pilot.deck)<2.:
+				goal=_pass_lane(e.x,x)
 	else:
 		goal=GRID_X[i]
 	var u:float = e.s-road.HIGH
@@ -847,7 +931,11 @@ func _rival_step(e:Actor,x:float,dt:float) -> void:
 	var acceleration:=110. if e.boost_left>0. or e.gate_left>0. else float(LAUNCH[i])
 	if e.strip_left>0.: acceleration=200.
 	elif e.flow_left>0. or desired>float(NITRO[i]): acceleration=maxf(acceleration,140.)
+	if difficulty>0:
+		if e.strip_left>0.: acceleration=285. if expert else 235.
+		elif e.boost_left>0.: acceleration=172. if expert else 130.
 	var response:=82. if e.pace>desired else acceleration
+	if difficulty>0 and e.pace>desired: response=165. if e.traffic_cap<INF else 43.
 	if relay: response=maxf(response,245.)
 	e.pace=move_toward(e.pace,desired,dt*response)
 	var next:=e.s+e.pace*dt/course.metric(e.s,e.x)
@@ -893,7 +981,7 @@ func _rival_step(e:Actor,x:float,dt:float) -> void:
 		e.x=_slide(e,next,dt)
 		if upstairs and u>=0.: e.x=clampf(e.x,1.62,6.78)
 	else:
-		e.x=clampf(move_toward(e.x,goal,dt*(8.5+fan*9.)),lane.x,lane.y)
+		e.x=clampf(move_toward(e.x,goal,dt*(STEER_RATE[difficulty]+fan*9.)),lane.x,lane.y)
 	e.s=next
 	e.air=Track.Dusk.height(e.s) if act==0 else 0.
 	if course.finale(e.s)>=0.: e.air=Track.Night.lift(course.stage(),course.finale(e.s))
@@ -943,13 +1031,15 @@ func _catch_up(e:Actor,gap:float,desired:float) -> float:
 func _strip_line(e:Actor) -> Vector2:
 	if not events or e.deck>=1. or e.air>.3: return Vector2.INF
 	var take:=float(STRIP_TAKE[e.grid])
-	if difficulty==2: take=lerpf(take,1.,.8)
+	if difficulty==2: take=1.
+	elif difficulty==1: take=lerpf(take,1.,.46)
+	var ahead:=maxf(150.,e.pace*(1.1 if difficulty==2 else .86)) if difficulty>0 else 150.
 	if act==3:
 		for pad in events.pads:
-			if pad.x-e.s>150.: break
-			if pad.x+pad.y>e.s and _roll(e,pad.x)<take: return Vector2(pad.z,pad.w)
+			if pad.x-e.s>ahead: break
+			if pad.x+pad.y>e.s and _roll(e,pad.x)<take: return Vector2(pad.z,pad.w if e.s>=pad.x or difficulty==0 else 0.)
 	for ev in (events.schedule if act<0 and express<0 else race_strips):
-		if ev.start-e.s>150. or e.s>=ev.end(): continue
+		if ev.start-e.s>ahead or e.s>=ev.end(): continue
 		if _roll(e,ev.start)>=take: continue
 		if ev.kind==events.TIDE:
 			var u:=clampf((e.s-ev.start)/ev.length,0.,1.)
@@ -957,10 +1047,10 @@ func _strip_line(e:Actor) -> Vector2:
 			var scale:=1. if absf(ev.bias)<3. else .58
 			var mid:float=ev.bias+ev.side*scale*2.52*sin(u*TAU-ph)
 			var split:=3.34*scale*Track.window(u,.13,.38,.60,.86)
-			return Vector2(mid-split if absf(e.x-mid+split)<absf(e.x-mid-split) else mid+split,events.RADIUS)
+			return Vector2(mid-split if absf(e.x-mid+split)<absf(e.x-mid-split) else mid+split,events.RADIUS if e.s>=ev.start or difficulty==0 else 0.)
 		# A branch stripe only counts once the rival is already on that branch.
 		var stripe:float=ev.side*Track.WING
-		if absf(e.x-stripe)<3.55: return Vector2(stripe,3.55)
+		if absf(e.x-stripe)<3.55: return Vector2(stripe,3.55 if e.s>=ev.start or difficulty==0 else 0.)
 	return Vector2.INF
 
 # Stable per-pilot coin flip, so a replayed race makes the same choices.
@@ -1066,6 +1156,7 @@ func _motion(e: Actor, s: float, x: float, speed: float, dt: float) -> void:
 func _yield_strip(e:Actor,s:float,x:float,dt:float) -> void:
 	var side:=e.strip_side
 	e.strip_side=0.
+	if difficulty>0 and e.grid>=0: return
 	if not events or not events.following or e.kind not in [&"racer",&"patrol",&"hauler"]: return
 	if e.launched or absf(pilot.air+pilot.deck-e.air-e.deck)>2.1: return
 	if course.split(s) and course.split(e.s) and course.branch(s,x)!=course.branch(e.s,e.x): return
