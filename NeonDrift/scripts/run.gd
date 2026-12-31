@@ -240,7 +240,10 @@ func _ready() -> void:
 			if packs and not date.is_empty() and profile.settings.voice and profile.settings.master>0 and profile.settings.music>0 and encore.line_for(date.agreed,encore.local_stamp())!=&"":
 				await ensure_race(Book.MUSIC.find(StringName(date.song))*2)
 			encore.start(profile)
-		_intro()
+		if web_display and check_id.is_empty() and not encore.active and controls.guide.completed(profile):
+			home()
+		else:
+			_intro()
 	else: home()
 	print("NEON DRIFT | ", Phase.keys()[phase], " | ",get_viewport().get_visible_rect().size,
 		" | ",RenderingServer.get_current_rendering_method())

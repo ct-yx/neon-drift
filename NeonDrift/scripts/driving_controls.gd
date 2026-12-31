@@ -7,7 +7,7 @@ const BRAKE := Rect2(1410, 792, 193, 176)
 const GAS := Rect2(1614, 682, 248, 286)
 const PAUSE := Rect2(1690, 125, 166, 135)
 const TOUCH_KEYS := ["按住油门", "按住刹车", "左右方向键", "转弯时自动", "油门上滑", "双击同向", "右上角 / 设置", "结算时点重来"]
-const PS_KEYS := ["R2  /  ×", "L2  /  ○", "左摇杆  /  十字键", "转弯时自动", "点按 □", "方向 + R1", "OPTIONS / SHARE", "×   ·   选中重试"]
+const PS_KEYS := ["R2  /  ×", "L2  /  ○", "左摇杆  /  十字键", "转弯时自动", "点按 □", "方向 + R1", "OPTIONS / 设置", "×   ·   选中重试"]
 const PS_BUTTONS := {"A":"×", "B":"○", "X":"□", "Y":"△", "START":"OPTIONS"}
 const VIOLET := Color("bd70ff")
 const CYAN := Color("58f7ff")
@@ -66,7 +66,6 @@ func configure(value: int) -> void:
 		_pad_id = -1
 		_use_pad(pads[0])
 	else: _select(_mobile,false)
-	if game.ui.page!=&"": guide.present(self)
 
 func _select(is_touch: bool, pad: bool) -> void:
 	if mode>0:
@@ -118,7 +117,6 @@ func _input(event:InputEvent) -> void:
 func handle(event: InputEvent) -> bool:
 	if event is InputEventScreenTouch or event is InputEventScreenDrag:
 		_select(true, false)
-		if guide.present(self): return true
 		if visible:
 			_drive_touch(event)
 		else:
@@ -126,10 +124,8 @@ func handle(event: InputEvent) -> bool:
 		return true
 	if event is InputEventJoypadButton and event.pressed:
 		_use_pad(event.device)
-		if guide.present(self): return true
 	elif event is InputEventJoypadMotion and absf(event.axis_value) > .45:
 		_use_pad(event.device)
-		if guide.present(self): return true
 	elif event is InputEventMouseMotion and (not _fingers.is_empty() or _menu_finger>=0):
 		# Web can emit mouse motion just before the matching touch drag.
 		return true

@@ -5,6 +5,7 @@ const OPTION_MAX := {"shake":2,"quality":1,"target_fps":3,"resolution":4,"contro
 const DEFAULTS := {"master":85,"music":70,"sfx":85,"shake":2,"fullscreen":false,"quality":1,"voice":true,"target_fps":0,"resolution":0,"controls":0,"difficulty":1}
 const PATH:="user://night_profile.json"
 var path:=PATH
+var existing := false
 var session_only:=false
 const VOICE_LIMIT := 5
 var voice_tries := 0
@@ -95,6 +96,7 @@ func load_data() -> void:
 	if path==PATH and data.is_empty():
 		data=_read("user://profile.json")
 		if data.is_empty():data=_read("user://profile.json.bak")
+	existing = not data.is_empty()
 	listening_date = preload("res://scripts/encore.gd").read(data.get("listening_date"))
 	high = int(_number(data,"high_score",0.,9e15))
 	farthest = _number(data,"best_distance",0.,1e13)

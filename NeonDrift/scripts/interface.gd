@@ -18,7 +18,7 @@ const VOICE_ROW := 3
 var banter := preload("res://scripts/menu_radio.gd").new()
 const CTRL := ["油门","刹车","转向","漂移","喷氮气","侧移撞击","暂停 / 全屏","重开本局"]
 const KEYS := ["W","S","A  /  D","转弯时自动","点按空格","双击 A 或 D","ESC  /  F11","R   ·   结算时"]
-const PAD := ["RT  /  A","LT  /  B","左摇杆  /  十字键","转弯时自动","点按 X","方向 + RB","START / VIEW","A   ·   选中重试"]
+const PAD := ["RT  /  A","LT  /  B","左摇杆  /  十字键","转弯时自动","点按 X","方向 + RB","START / 设置","A   ·   选中重试"]
 const RULES := ["起步与制动","氮气","漂移切弯","跳台飞跃","蚀日"]
 const DETAILS := ["按住油门起步，松开滑行，刹车优先","接蓝钻或跟车补氮气，按住油门点一次喷一格","高速顺弯转向自动漂移，保持油门出弯弹射","货车看黄箭头，断桥和峡谷跳台需 420 km/h","保持油门，穿蓝环后点一次氮气反击"]
 var game
@@ -157,6 +157,7 @@ func _change(direction: int) -> void:
 	game.change_option(OPTIONS[index],v)
 	Audio.play_once(&"ui_move")
 
+const GUIDE_BUTTON := Rect2(466,933,376,68)
 const BOARD_BACK := Rect2(900,862,264,94)
 
 func _back() -> void:
@@ -238,6 +239,9 @@ func _mouse(event: InputEventMouse) -> void:
 	if click and event.button_index==MOUSE_BUTTON_RIGHT:
 		_back()
 		return
+	if page==&"help" and click and event.button_index==MOUSE_BUTTON_LEFT and GUIDE_BUTTON.has_point(p):
+		game.controls.guide.present(game.controls,true)
+		return
 	if page==&"standings" and click and event.button_index==MOUSE_BUTTON_LEFT and BOARD_BACK.has_point(p):
 		_back()
 		return
@@ -283,7 +287,9 @@ func handle(event: InputEvent) -> void:
 	var k: int = event.physical_keycode if event is InputEventKey else -1
 	if event is InputEventKey and k==0: k = event.keycode
 	var b: int = event.button_index if event is InputEventJoypadButton else -1
-	if k==KEY_ESCAPE or b==JOY_BUTTON_B: _back()
+	if page==&"help" and (k==KEY_H or b==JOY_BUTTON_X):
+		game.controls.guide.present(game.controls,true)
+	elif k==KEY_ESCAPE or b==JOY_BUTTON_B: _back()
 	elif page in [&"results",&"retry"] and k==KEY_R: game.start_run()
 	elif b==JOY_BUTTON_START and page==&"pause": game.resume_run()
 	elif b==JOY_BUTTON_START and page==&"menu": _accept()
@@ -498,6 +504,10 @@ func _help() -> void:
 	_base(backdrop,890.)
 	draw_rect(Rect2(0,0,1920,1080),Color(DARK,.27))
 	_header("操作说明")
+	var hot := GUIDE_BUTTON.has_point(get_local_mouse_position()*SCREEN/size.max(Vector2.ONE))
+	_bar(GUIDE_BUTTON.position.x,GUIDE_BUTTON.position.y,GUIDE_BUTTON.size.x,GUIDE_BUTTON.size.y,C if hot else Color(A,.96))
+	_txt("重看新手教程",503,978,26,DARK if hot else W,face)
+	_txt(game.controls.hint("X","H"),796,977,24,DARK if hot else C,lean,1.)
 	if not game.controls.touch and not game.pad: _txt("R   回溯 3 秒",915,235,27,C,face,1.)
 	_bar(134,292,823,575,Color(DARK,.83),22.)
 	_bar(981,292,817,575,Color(DARK,.85),22.)
