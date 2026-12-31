@@ -14,7 +14,7 @@ html = site / 'index.html'
 page = html.read_text()
 assert 'const chapterFiles = {};' in page, 'Run after a fresh export'
 songs = ['drive','coast','midnight','cloudline','violet','mirror_error','rain','before_sun','boss','ending']
-packs = {'base': [], **{song: [] for song in songs}}
+packs = {'base': [], 'voices': [], **{song: [] for song in songs}}
 # The ending plays without a break after the final encounter.
 def group(name):
     filename = name.split('/')[-1]
@@ -41,6 +41,14 @@ def write_pack(target, header, entries, original):
         out.seek(32)
         out.write(struct.pack('<Q',table))
 
+# Keep all home/settings dialogue in the boot pack. Import metadata travels
+# with its sample so Godot can detect deferred lines without a second manifest.
+def race_voice(name):
+    if not name.startswith('assets/audio/tower/') or not name.endswith('.wav.import'):
+        return False
+    line = name.split('/')[-1].removesuffix('.wav.import')
+    return not line.startswith(('dial_', 'unmute_', 'freeze_', 'encore_', 'radio_')) and line not in ('seat_dawn', 'mad_back')
+
 manifest = {}
 with source.open('rb') as f:
     magic,version,major,minor,patch,flags,base,index = struct.unpack('<4s5I2Q',f.read(40))
@@ -53,12 +61,25 @@ with source.open('rb') as f:
         name = f.read(struct.unpack('<I',length)[0])
         entry = struct.unpack('<QQ16sI',f.read(36))
         packs[group(name.rstrip(b'\0').decode())].append((length+name,*entry))
+    deferred = set()
+    for key, offset, size, *_ in packs['base']:
+        name = key[4:].rstrip(b'\0').decode()
+        if race_voice(name):
+            f.seek(base + offset)
+            sample = re.search(rb'path="res://([^"]+\.sample)"', f.read(size))[1].decode()
+            deferred.update((name, sample))
+    original = packs['base']
+    packs['base'] = []
+    for entry in original:
+        name = entry[0][4:].rstrip(b'\0').decode()
+        packs['voices' if name in deferred else 'base'].append(entry)
+    assert deferred and len(packs['voices']) == len(deferred)
     for song, entries in packs.items():
         if song == 'ending': continue
         target = site / (song + '.pck')
         write_pack(target,header,entries,f)
         if song == 'base': continue
-        assert len(entries) == (4 if song=='boss' else 2), song
+        if song != 'voices': assert len(entries) == (4 if song=='boss' else 2), song
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         filename = f'{song}-{digest[:12]}.pck'
         target.replace(site / filename)

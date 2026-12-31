@@ -28,6 +28,7 @@ const TRIM := {&"thunder":-8.,&"finish_burst":-5.,&"chapter_clear":-5.,&"ui_move
 	&"results_down":-1.,&"sweep":-9.,&"warning_patrol":-9.,&"turn":-13.,&"approach":-8.,
 	&"depleted":-8.,&"boost_start":-5.,&"knock_low":-2.,&"knock_high":-2.,&"wash":-2.}
 var sounds := {}
+var deferred_lines: Array[StringName] = []
 var files := {}
 var shots: Array[AudioStreamPlayer] = []
 var loops: Array[AudioStreamPlayer] = []
@@ -231,6 +232,7 @@ func tunnel(amount: float) -> void:
 	tunnel_filter.cutoff_hz = lerpf(20000.,1550.,0. if showcase else amount)
 
 func _ready() -> void:
+	if OS.has_feature("web"): JavaScriptBridge.eval("window.neonStage?.('初始化音频')")
 	for bus in [&"Music",&"SFX",&"Air",&"Pickups",&"Cabin",&"Comms"]:
 		if AudioServer.get_bus_index(bus)<0:
 			AudioServer.add_bus()
@@ -275,6 +277,9 @@ func _ready() -> void:
 		if TOWER.has(id): path = "res://assets/audio/tower/%s.wav"%id
 		files[id] = path
 		if split and id in MUSIC and id!=&"menu": continue
+		if split and TOWER.has(id) and not FileAccess.file_exists(path+".import"):
+			deferred_lines.append(id)
+			continue
 		var clip := _load_file(path)
 		if clip==null:
 			misses += 1
@@ -289,6 +294,15 @@ func _ready() -> void:
 		if sounds.has(id): _prepare_loop(id)
 	for i in 2: decks.append(_voice(&"Music","Deck%d"%i))
 	print("AUDIO BANK assets=",bank.size()," effects=",EFFECTS.size()," missing=",misses," voices=",shots.size()+loops.size()+decks.size()+2)
+
+func load_race_voices() -> bool:
+	for id in deferred_lines:
+		var clip := _load_file(files[id])
+		if not clip: return false
+		sounds[id] = clip
+	print("RACE VOICES loaded=",deferred_lines.size())
+	deferred_lines.clear()
+	return true
 
 func load_song(id: StringName) -> bool:
 	if sounds.has(id): return true

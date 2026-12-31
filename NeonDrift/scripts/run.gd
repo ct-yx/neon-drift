@@ -102,7 +102,9 @@ func ensure_race(race:int, grid:=Callable(), arrival:=true, endless:=false) -> b
 	if song==&"boss": songs.append(&"ending")
 	# Gallery previews call the normal entry point again after preparing the pack.
 	if packs.state=="preparing": return true
-	var resident:bool = halo.maps.has(songs.back())
+	var music_ready:bool = halo.maps.has(songs.back())
+	var need_voices:bool = arrival and not Audio.deferred_lines.is_empty()
+	var resident:bool = music_ready and not need_voices
 	if resident and not arrival: return true
 	loading_stage = true
 	controls.release_all()
@@ -112,7 +114,7 @@ func ensure_race(race:int, grid:=Callable(), arrival:=true, endless:=false) -> b
 	if endless:
 		label = "ENDLESS"
 		stage_name = "无尽模式"
-	packs.open(String(song),stage_name,label,"#"+ink.to_html(false),resident)
+	packs.open(String(song),stage_name,label,"#"+ink.to_html(false),resident,need_voices,music_ready)
 	# Let the shutter cover the old scene even for a memory hit.
 	await get_tree().create_timer(.34,true,false,true).timeout
 	var show_grid:bool = grid.is_valid() and packs.state!="idle"
@@ -139,8 +141,11 @@ func ensure_race(race:int, grid:=Callable(), arrival:=true, endless:=false) -> b
 			camera.position += camera.basis.x*sin(t*.85)*.55
 			pilot.animate(t,.0,0.,0.)
 		if packs.state!="ready": continue
-		var ok := resident
-		if not resident:
+		var ok := true
+		if need_voices:
+			ok = ProjectSettings.load_resource_pack(str(packs.voicePath),false) and Audio.load_race_voices()
+			need_voices = not ok
+		if ok and not music_ready:
 			ok = ProjectSettings.load_resource_pack(str(packs.path),false)
 			for item in songs:
 				ok = ok and Audio.load_song(item) and halo.load_map(item)
@@ -160,6 +165,7 @@ func ensure_race(race:int, grid:=Callable(), arrival:=true, endless:=false) -> b
 func _ready() -> void:
 	if OS.has_feature("web") and JavaScriptBridge.eval("!!window.hasRacePacks"):
 		packs = JavaScriptBridge.get_interface("racePack")
+		JavaScriptBridge.get_interface("window").neonStage("创建场景")
 	var args := OS.get_cmdline_args()+OS.get_cmdline_user_args()
 	demo = args.has("--demo")
 	_bind("left_bank",[KEY_A,KEY_LEFT],JOY_BUTTON_DPAD_LEFT,JOY_AXIS_LEFT_X,-1.)
@@ -222,7 +228,9 @@ func _ready() -> void:
 	halo.targets.append(night.art.music.synth)
 	if DisplayServer.get_name()!="headless":
 		if not web_display: DisplayServer.set_icon(ui._art("icon_256.png").get_image())
+		if packs: fps_window.neonStage("预热光影")
 		_prime_rendering()
+		if packs: fps_window.neonStage("进入首页")
 	var n := args.find("--chapter")
 	film_auto = demo and check_id in ["solar_release","solar_smoke"]
 	# The isolated parking shortcut normally launches straight onto the grid.
