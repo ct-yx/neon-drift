@@ -257,7 +257,7 @@
         }
 
         function formatMiB(size) {
-            return (size / (1024 * 1024)).toFixed(1);
+            return (size / (1024 * 1024)).toFixed(2);
         }
 
         function showDownloadProgress(current, total) {
@@ -278,7 +278,7 @@
             const downloaded = Math.min(current, total);
             progress.max = total;
             progress.value = downloaded;
-            percent.textContent = `${Math.floor(downloaded / total * 100)}%`;
+            percent.textContent = `${Math.floor(downloaded / total * 1000)/10}%`;
             bytes.textContent = `${formatMiB(downloaded)} / ${formatMiB(total)} MiB`;
         }
 
@@ -317,11 +317,48 @@
         }
         const resourceCache = openResourceCache();
 
+        // Only a silent connection times out. A slow transfer can take minutes per block.
+        async function receive(url, signal, consume, reload=false) {
+            const controller = new AbortController();
+            const abort = () => controller.abort();
+            let timer;
+            function touch() {
+                clearTimeout(timer);
+                timer = setTimeout(abort, 45000);
+            }
+            signal?.throwIfAborted();
+            signal?.addEventListener('abort',abort);
+            try {
+                touch();
+                const response = await fetch(url,{signal:controller.signal,cache:reload?'reload':'default'});
+                if (!response.ok) throw new Error('HTTP '+response.status);
+                const stream = response.body.pipeThrough(new TransformStream({
+                    transform(chunk,out) {
+                        touch();
+                        trackNetwork(chunk.byteLength,!!signal);
+                        out.enqueue(chunk);
+                    },
+                    flush() { clearTimeout(timer); }
+                }));
+                return await consume(stream);
+            } finally {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort',abort);
+                controller.abort();
+            }
+        }
+
+        async function verify(part, expected) {
+            const sum = new Uint8Array(await crypto.subtle.digest('SHA-256',part));
+            if (Array.from(sum,b=>b.toString(16).padStart(2,'0')).join('') !== expected)
+                throw new Error('资源校验失败');
+        }
+
         async function readPack(response, size, digest, update, signal) {
             if (!response.ok) throw new Error('HTTP ' + response.status);
-            const reader = response.body.getReader();
             const data = new Uint8Array(size);
             let offset = 0;
+            const reader = response.body.getReader();
             try {
                 while (true) {
                     const {done, value} = await reader.read();
@@ -335,15 +372,11 @@
                 reader.releaseLock();
             }
             if (offset !== size) throw new Error('资源包不完整');
-            // Check large startup files in blocks to avoid a second 230 MiB allocation.
             const hashes = Array.isArray(digest) ? digest : [digest];
-            const step = Array.isArray(digest) ? 4194304 : size;
+            const step = Array.isArray(digest) ? blockSize : size;
             for (let i = 0; i < hashes.length; i++) {
                 signal?.throwIfAborted();
-                const part = data.subarray(i * step, (i + 1) * step);
-                const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', part));
-                if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== hashes[i])
-                    throw new Error('资源校验失败');
+                await verify(data.subarray(i*step,(i+1)*step),hashes[i]);
             }
             return data;
         }
@@ -362,13 +395,8 @@
                 }
             }
             progress(0, false);
-            const response = await fetch(key, {signal, cache: 'no-store'});
-            let previous = 0;
-            const data = await readPack(response, size, blocks || hash, n => {
-                trackNetwork(n-previous,!!signal);
-                previous=n;
-                progress(n,false);
-            }, signal);
+            const data = await receive(key,signal,stream =>
+                readPack(new Response(stream),size,blocks || hash,n=>progress(n,false),signal),true);
             signal?.throwIfAborted();
             if (cache) {
                 // Feed Cache Storage bounded chunks instead of cloning the entire main pack.
@@ -422,39 +450,37 @@
             }
         }
 
-        // One queue for both Godot preloads. A stalled request releases its slot on timeout.
+        // Both preloads share slots. Grow only when blocks arrive quickly.
         const link = navigator.connection;
-        const limit = link?.saveData || /2g/.test(link?.effectiveType) ? 2 : link?.effectiveType==='3g' ? 3 : 5;
+        const ceiling = link?.saveData || /2g/.test(link?.effectiveType) ? 2 : 5;
+        let limit = 2, busy = 0;
         const queue = [];
-        let busy = 0;
-        async function downloadBlock(url, size, hash, cache) {
-            if (busy>=limit) await new Promise(resolve=>queue.push(resolve));
-            else busy++;
-            try {
-                for (let attempt=0; ;attempt++) {
-                    const controller = new AbortController();
-                    const timer = setTimeout(()=>controller.abort(),90000);
-                    try {
-                        const response = await fetch(url,{signal:controller.signal,cache:attempt?'reload':'default'});
-                        if (!response.ok) throw new Error('HTTP '+response.status);
-                        const stream = response.body.pipeThrough(new TransformStream({
-                            transform(chunk,controller) {
-                                trackNetwork(chunk.byteLength);
-                                controller.enqueue(chunk);
-                            }
-                        }));
-                        const raw = stream.pipeThrough(new DecompressionStream('gzip'));
-                        const part = await readPack(new Response(raw),size,hash,()=>{},controller.signal);
-                        if (cache) await cache.put(url,new Response(part)).catch(()=>{});
-                        return part;
-                    } catch (e) {
-                        if (attempt>=2) throw e;
-                        await new Promise(resolve=>setTimeout(resolve,350*(attempt+1)));
-                    } finally { clearTimeout(timer); }
+        function dispatch() {
+            while (queue.length && busy<limit) {
+                busy++;
+                queue.shift()();
+            }
+        }
+        async function downloadBlock(url, size, hash, update) {
+            for (let attempt=0; ;attempt++) {
+                await new Promise(resolve=>{queue.push(resolve); dispatch();});
+                const start = performance.now();
+                try {
+                    const part = await receive(url,null,stream => readPack(
+                        new Response(stream.pipeThrough(new DecompressionStream('gzip'))),
+                        size,hash,update),attempt>0);
+                    const elapsed = performance.now()-start;
+                    if (elapsed<3000) limit = Math.min(ceiling,limit+1);
+                    else if (elapsed>12000) limit = Math.max(2,limit-1);
+                    return part;
+                } catch (e) {
+                    limit = 2;
+                    if (attempt>=2) throw e;
+                } finally {
+                    busy--;
+                    dispatch();
                 }
-            } finally {
-                if (queue.length) queue.shift()();
-                else busy--;
+                await new Promise(resolve=>setTimeout(resolve,500*(attempt+1)));
             }
         }
 
@@ -468,24 +494,73 @@
                 await cache.delete(legacy.get(file)).catch(()=>{});
             }
             const data = new Uint8Array(size);
-            let next=0, total=0;
-            async function worker() {
-                while (next<hashes.length) {
-                    const i=next++, hash=hashes[i], url=blockKey(hash);
-                    const offset=i*blockSize, length=Math.min(blockSize,size-offset);
-                    let part;
-                    const hit = cache && await cache.match(url).catch(()=>null);
-                    if (hit) {
-                        try { part = await readPack(hit,length,hash,()=>{}); }
-                        catch { await cache.delete(url).catch(()=>{}); }
-                    }
-                    if (!part) part = await downloadBlock(url,length,hash,cache);
-                    data.set(part,offset);
-                    total+=length;
-                    progress(total,!!hit);
+            const counts = new Uint32Array(hashes.length);
+            const ready = new Set();
+            let total = 0;
+            function report(i,n,local=false) {
+                if (n<=counts[i]) return;
+                total += n-counts[i];
+                counts[i] = n;
+                progress(Math.min(total,size-1),local);
+            }
+            const view = i => data.subarray(i*blockSize,(i+1)*blockSize);
+            async function save(i) {
+                ready.add(i);
+                if (cache) await cache.put(blockKey(hashes[i]),new Response(view(i))).catch(()=>{});
+            }
+
+            // Cold PCK: one continuous response, checkpointed in the same format
+            // as compressed blocks. WASM stays compressed to save most of its bytes.
+            const keys = cache ? await cache.keys().catch(()=>null) : [];
+            const known = keys && new Set(keys.map(k=>k.url));
+            const cold = known && !hashes.some(h=>known.has(blockKey(h)));
+            if (cold && file==='index.pck' && new URLSearchParams(location.search).get('download')!=='blocks') {
+                progress(0,false);
+                try {
+                    await receive(cacheKey(entry),null,async stream=>{
+                        const reader = stream.getReader();
+                        let offset = 0, index = 0;
+                        while (offset<size) {
+                            const {done,value} = await reader.read();
+                            if (done) throw new Error('主包中断');
+                            data.set(value,offset);
+                            offset += value.length;
+                            while (index<hashes.length) {
+                                const part = view(index);
+                                const n = Math.min(part.length,offset-index*blockSize);
+                                report(index,n);
+                                if (n<part.length) break;
+                                await verify(part,hashes[index]);
+                                await save(index++);
+                            }
+                        }
+                    });
+                } catch (error) {
+                    console.warn('主包中断，按片补齐',error);
                 }
             }
-            await Promise.all(Array.from({length:limit},worker));
+
+            let next = 0;
+            async function worker() {
+                while (next<hashes.length) {
+                    const i=next++;
+                    if (ready.has(i)) continue;
+                    const hash=hashes[i], url=blockKey(hash), target=view(i);
+                    const hit = cache && (!known || known.has(url)) && await cache.match(url).catch(()=>null);
+                    if (hit) {
+                        try {
+                            target.set(await readPack(hit,target.length,hash,()=>{}));
+                            report(i,target.length,true);
+                            continue;
+                        } catch { await cache.delete(url).catch(()=>{}); }
+                    }
+                    progress(total,false);
+                    target.set(await downloadBlock(url,target.length,hash,n=>report(i,n)));
+                    await save(i);
+                }
+            }
+            await Promise.all(Array.from({length:ceiling},worker));
+            progress(size,!downloading.has(file));
             return data;
         }
 
@@ -533,7 +608,6 @@
                 const controller = new AbortController();
                 transfer = controller;
                 retry.onclick = () => this.open(song, name, label, color, false);
-                const timer = setTimeout(() => controller.abort(), 90000);
                 const download = async () => {
                     const bytes = await loadResource(chapterFiles[song], (n,local) => {
                         if (transfer !== controller) return;
@@ -555,7 +629,7 @@
                 };
                 download().catch(error => {
                     if (transfer === controller) this.fail(error.message);
-                }).finally(() => clearTimeout(timer));
+                });
             },
             fail(message) {
                 stopRate();

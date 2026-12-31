@@ -1,0 +1,13 @@
+diff --git a/NeonDrift/shaders/night_coat.gdshader b/NeonDrift/shaders/night_coat.gdshader
+index 225dc14..ee18d83 100644
+--- a/NeonDrift/shaders/night_coat.gdshader
++++ b/NeonDrift/shaders/night_coat.gdshader
+@@ -12,3 +12,8 @@ varying vec3 side;
+ varying vec3 nrml;
++// Static scenery shares this material. Animated props use their own shaders.
++#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
++const vec4 anim = vec4(0.0);
++#else
+ instance uniform vec4 anim;
++#endif
+ void vertex(){
