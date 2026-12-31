@@ -93,29 +93,61 @@ var target := 0.0
 var packs: JavaScriptObject
 var loading_stage := false
 
-func ensure_race(race:int) -> bool:
+func ensure_race(race:int, grid:=Callable(), arrival:=true, endless:=false) -> bool:
 	if not packs: return true
 	if loading_stage: return false
 	var i := race/2
 	var song:StringName = Book.MUSIC[i] if race%2==0 else Book.LINK_MUSIC[i]
 	var songs := [song]
 	if song==&"boss": songs.append(&"ending")
-	if halo.maps.has(songs.back()): return true
+	# Gallery previews call the normal entry point again after preparing the pack.
+	if packs.state=="preparing": return true
+	var resident:bool = halo.maps.has(songs.back())
+	if resident and not arrival: return true
 	loading_stage = true
 	controls.release_all()
-	packs.open(String(song),Book.NAMES[i] if race%2==0 else Book.LINKS[i])
+	var label := "赛段 %02d   /   %s" % [race+1,"城市赛" if race%2==0 else "城际赛"]
+	var ink:Color = Book.COLORS[i] if race%2==0 else Color("58f7ff")
+	var stage_name:String = Book.NAMES[i] if race%2==0 else Book.LINKS[i]
+	if endless:
+		label = "ENDLESS"
+		stage_name = "无尽模式"
+	packs.open(String(song),stage_name,label,"#"+ink.to_html(false),resident)
+	# Let the shutter cover the old scene even for a memory hit.
+	await get_tree().create_timer(.34,true,false,true).timeout
+	var show_grid:bool = grid.is_valid() and packs.state!="idle"
+	if show_grid:
+		grid.call()
+		ui.open(&"")
+		get_window().disable_3d = false
+		_grid_shot(-Book.GRID_SECONDS)
+		packs.reveal()
+	var began := Time.get_ticks_msec()
 	while packs.state!="idle":
 		await get_tree().process_frame
+		if show_grid:
+			# Let the original camera sweep breathe until the pack is mounted.
+			var t := (Time.get_ticks_msec()-began)*.001
+			_grid_shot(-Book.GRID_SECONDS*exp(-t*1.6))
+			camera.position += camera.basis.x*sin(t*.85)*.55
+			pilot.animate(t,.0,0.,0.)
 		if packs.state!="ready": continue
-		var ok := ProjectSettings.load_resource_pack(str(packs.path),false)
-		for item in songs:
-			ok = ok and Audio.load_song(item) and halo.load_map(item)
+		var ok := resident
+		if not resident:
+			ok = ProjectSettings.load_resource_pack(str(packs.path),false)
+			for item in songs:
+				ok = ok and Audio.load_song(item) and halo.load_map(item)
 		if ok:
-			packs.close()
+			if arrival:
+				packs.prepare()
+				await RenderingServer.frame_post_draw
+				await get_tree().process_frame
+			else: packs.close()
 			loading_stage = false
 			return true
 		packs.fail("资源读取失败，请重试")
 	loading_stage = false
+	if show_grid: chapter_select()
 	return false
 
 func _ready() -> void:
@@ -238,7 +270,7 @@ func _ready() -> void:
 		if check_id.is_empty():
 			var date:Dictionary = profile.listening_date
 			if packs and not date.is_empty() and profile.settings.voice and profile.settings.master>0 and profile.settings.music>0 and encore.line_for(date.agreed,encore.local_stamp())!=&"":
-				await ensure_race(Book.MUSIC.find(StringName(date.song))*2)
+				await ensure_race(Book.MUSIC.find(StringName(date.song))*2,Callable(),false)
 			encore.start(profile)
 		if web_display and check_id.is_empty() and not encore.active and controls.guide.completed(profile):
 			home()
@@ -393,7 +425,7 @@ func _bind(action: StringName, keys: Array, button: int, axis := -1, direction :
 func _input(event: InputEvent) -> void:
 	if loading_stage:
 		if event is InputEventJoypadButton and event.pressed:
-			if event.button_index==JOY_BUTTON_B: packs.close()
+			if event.button_index==JOY_BUTTON_B: packs.cancel()
 			elif event.button_index==JOY_BUTTON_A and packs.state=="failed": packs.retry()
 		return
 	if check_id=="line_show" and not event.has_meta("replay"):
@@ -581,8 +613,20 @@ func home() -> void:
 	if not encore.active: Audio.music(&"menu")
 	controls.guide.present(controls)
 
+func _finish_arrival() -> void:
+	if not packs or packs.state!="preparing": return
+	# Render the actual starting grid under the shutter before starting the music.
+	get_window().disable_3d = false
+	packs.progress(96)
+	RenderingServer.force_draw(false,0.)
+	packs.finish()
+
 func start_run() -> void:
-	if not story.active and not await ensure_race(1): return
+	if not story.active and not await ensure_race(1,Callable(),true,true): return
+	_prepare_run()
+	_launch_grid()
+
+func _prepare_run() -> void:
 	if encore.active: encore.stop()
 	if not story.active and phase==Phase.ATTRACT: events.new_trip()
 	_stop_loops()
@@ -594,16 +638,22 @@ func start_run() -> void:
 	if not story.active: tower.new_flight()
 	reset_run()
 	tower.begin(self)
+
+func _launch_grid() -> void:
 	# Only a shot starting mid-course bypasses the grid. A standalone
 	# express run uses a preview flag for scoring but starts at the line.
 	if story.mid_start():
+		_finish_arrival()
 		_stage_music(0.)
 		_story_launch()
 		ui.open(&"")
 		return
 	if story.active:
-		_stage_music(Book.COUNT_SECONDS)
 		_grid_shot(0.)
+	if packs and packs.state=="preparing":
+		ui.open(&"")
+		_finish_arrival()
+	if story.active: _stage_music(Book.COUNT_SECONDS)
 	else: Audio.music(&"menu",1.2,.62)
 	_countdown()
 
@@ -749,15 +799,33 @@ func chapter_select() -> void:
 	ui.open(&"chapters",mini(at,profile.unlocked_races-1))
 
 func begin_story(which: int, auto:=false, from_station:=0.,layout:=-1) -> void:
-	if not await ensure_race(which*2): return
+	_begin_stage(which*2,auto,from_station,layout)
+
+func begin_express(which:int,auto:=false,from_station:=.01) -> void:
+	_begin_stage(which*2+1,auto,from_station,-1)
+
+func _begin_stage(race:int,auto:bool,station:float,layout:int) -> void:
+	# Gallery snapshots and mid-course previews have no starting grid.
+	var live_grid:bool = packs!=null and packs.state!="preparing" and station==0.
+	var setup := _setup_stage.bind(race,auto,station,layout)
+	if not await ensure_race(race,setup if live_grid else Callable()): return
+	if not live_grid: setup.call()
+	# Cancelling an unfinished download must never replace the previous save.
+	if profile.resume_race()!=race: story.resume_or_save(self)
+	_launch_grid()
+
+func _setup_stage(race:int,auto:bool,station:float,layout:int) -> void:
 	night.album.journey.clear()
 	events.new_trip()
 	if layout>=0: events.seed_id=layout
-	attempts = 0
+	attempts=0
 	tower.new_flight()
-	story.begin(which,auto,from_station)
-	story.resume_or_save(self)
-	start_run()
+	story.begin(race/2,auto,station)
+	if race%2:
+		story.preview_link=true
+		story.enter(race/2,true)
+	if profile.resume_race()==race: story.resume_or_save(self)
+	_prepare_run()
 
 func spotlight(race:int,auto:=false,full:=false) -> void:
 	if not await ensure_race(race): return
@@ -778,19 +846,6 @@ func spotlight(race:int,auto:=false,full:=false) -> void:
 	elif full:begin_story(race/2,auto,.01,431)
 	elif race%2==1: begin_express(race/2,auto,start)
 	else: begin_story(race/2,auto,(race/2)*Book.LENGTH+start,431)
-
-func begin_express(which:int,auto:=false,from_station:=.01) -> void:
-	if not await ensure_race(which*2+1): return
-	night.album.journey.clear()
-	events.new_trip()
-	attempts=0
-	tower.new_flight()
-	# Zero starts a scored link. Gallery and preview launches use a positive station.
-	story.begin(which,auto,from_station)
-	story.preview_link=true
-	story.enter(which,true)
-	story.resume_or_save(self)
-	start_run()
 
 func _stage_music(lead:float) -> void:
 	# Keep one playback through the reveal, count and GO. The violet
@@ -870,25 +925,33 @@ func _cross(dt: float) -> void:
 		ui.open(&"standings")
 		return
 	if t<1.: return
+	_next_grid()
+	ui.open(&"grid")
+	_grid_shot(-Book.GRID_SECONDS)
+	_stage_music(Book.GRID_SECONDS+Book.COUNT_SECONDS)
+	tower.grid_reply(departure_reply)
+	departure_reply=""
+
+func _next_grid() -> void:
 	Engine.time_scale = 1.
 	_clear_controls()
 	story.enter(story.chapter+1 if story.link else story.chapter,not story.link)
 	_enter(Phase.GRID)
 	reset_run(true)
 	tower.begin(self)
-	_stage_music(Book.GRID_SECONDS+Book.COUNT_SECONDS)
-	ui.open(&"grid")
-	_grid_shot(-Book.GRID_SECONDS)
-	tower.grid_reply(departure_reply)
-	departure_reply=""
 
 func continue_stage() -> void:
 	if phase!=Phase.STANDINGS: return
 	if ui.gallery.playing:
 		ui.gallery.return_to_book(ui)
 		return
-	if not await ensure_race(story.chapter*2+int(story.link)+1): return
 	departure_reply=tower.departure()
+	if packs:
+		if not await ensure_race(story.chapter*2+int(story.link)+1,_next_grid): return
+		_launch_grid()
+		tower.grid_reply(departure_reply)
+		departure_reply=""
+		return
 	if String(Audio.radio_key).begins_with("riff_board_"): Audio.silence()
 	_enter(Phase.CROSS)
 	ui.open(&"depart")

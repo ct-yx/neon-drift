@@ -104,9 +104,44 @@
         [hidden] { display: none !important; }
     </style>
     <style>
-        #chapter { position:fixed; inset:0; display:grid; place-content:center; background:#080619e8; text-align:center; z-index:3 }
-        #chapter progress { width:min(70vw,22rem); accent-color:#58f7ff }
-        #chapter button { padding:.7rem 1.6rem; margin:.9rem .4rem; border:0; border-radius:.7rem; background:#58f7ff; color:#10132a }
+        /* Extend the diagonal shutter from Interface._wipe across the transfer. */
+        #chapter {
+            position:fixed; inset:0; overflow:hidden; z-index:3; isolation:isolate;
+            display:grid; align-content:center; justify-items:start; padding:0 10vw;
+            background:radial-gradient(ellipse at 90% 60%,color-mix(in srgb,var(--ink) 17%,#09091e),#08081c 75%);
+            animation:arrive .34s ease-out both;
+        }
+        @keyframes arrive { from {clip-path:polygon(-40% 0,0 0,-40% 100%,-80% 100%)} to {clip-path:polygon(0 0,140% 0,100% 100%,0 100%)} }
+        #chapter::before, #chapter::after {
+            content:""; position:absolute; inset:-10% 12% -10% auto; width:3vw; z-index:-1;
+            background:var(--ink); opacity:.17; transform:skewX(-21deg);
+            box-shadow:4vw 0 var(--ink), 5.8vw 0 #fff, -12vw 0 6vw #ffffff20;
+        }
+        #chapter::after { width:1px; opacity:.55; animation:pass 2.4s linear infinite }
+        @keyframes pass { from {transform:translateX(-110vw) skewX(-21deg)} to {transform:translateX(37vw) skewX(-21deg)} }
+        #chapter-number { color:var(--ink); letter-spacing:.19em; font:bold italic clamp(14px,2.8vmin,32px) system-ui }
+        #chapter-title { font:900 italic clamp(36px,10vmin,140px) system-ui; margin:.06em 0 .35em; animation:drift 8s ease-out both }
+        @keyframes drift { from {transform:translateX(-1vw)} to {transform:translateX(2vw)} }
+        #chapter-meter {
+            position:absolute; bottom:max(7%,env(safe-area-inset-bottom)); right:max(6%,env(safe-area-inset-right));
+            display:grid; place-items:center; width:clamp(68px,12vmin,144px); aspect-ratio:1;
+            font:italic 750 clamp(16px,2.8vmin,34px) system-ui; font-variant-numeric:tabular-nums;
+        }
+        #chapter-meter::before {
+            content:""; position:absolute; inset:0; border:3px solid #ffffff25; border-radius:50%;
+            border-top-color:var(--ink); border-right-color:var(--ink); animation:spin .95s linear infinite;
+        }
+        @keyframes spin { to {transform:rotate(360deg)} }
+        #chapter.on-grid {
+            background:linear-gradient(105deg,#05051ae6,transparent 62%),linear-gradient(transparent 70%,#05051abc);
+            text-shadow:0 2px 12px #060619;
+        }
+        #chapter.on-grid::before, #chapter.on-grid::after { display:none }
+        #chapter.on-grid #chapter-title { font-size:clamp(30px,7vmin,92px) }
+        #chapter-actions { position:absolute; left:10vw; bottom:max(7%,env(safe-area-inset-bottom)) }
+        #chapter button { cursor:pointer; padding:.65rem 1.3rem; border:1px solid #ffffff52; background:#09091e99; color:white }
+        #chapter #retry { background:var(--ink); color:#10132a }
+        #chapter-error { max-width:70vw; overflow-wrap:anywhere }
         @media (max-height: 500px) { #credits { font-size:10px; top:4px; right:6px } }
     </style>
     $GODOT_HEAD_INCLUDE
@@ -136,8 +171,11 @@
     </main>
 
     <div id="chapter" hidden role="status">
-        <p id="chapter-title"></p><progress id="chapter-progress"></progress>
-        <div><button id="retry" hidden>重试</button><button id="cancel">返回</button></div>
+        <div id="chapter-number"></div>
+        <h2 id="chapter-title"></h2>
+        <div id="chapter-meter" role="progressbar" aria-label="赛道加载进度"></div>
+        <div id="chapter-error" role="alert"></div>
+        <div id="chapter-actions"><button id="retry" hidden>重试</button> <button id="cancel">返回</button></div>
     </div>
     <script src="$GODOT_URL"></script>
     <script>
@@ -297,34 +335,43 @@
         window.hasRacePacks = Object.keys(chapterFiles).length > 0;
         const panel = document.getElementById('chapter');
         const title = document.getElementById('chapter-title');
-        const bar = document.getElementById('chapter-progress');
+        const meter = document.getElementById('chapter-meter');
+        const chapterError = document.getElementById('chapter-error');
         const retry = document.getElementById('retry');
         const cancel = document.getElementById('cancel');
         let engine;
         let transfer;
         window.racePack = {
             state: 'idle',
-            open(song, name) {
+            progress(value) {
+                meter.textContent = value + '%';
+                meter.setAttribute('aria-valuenow', value);
+            },
+            open(song, name, label, color, resident) {
+                this.state = resident ? 'ready' : 'loading';
+                panel.style.setProperty('--ink', color);
+                panel.hidden = false;
+                retry.hidden = true;
+                cancel.hidden = resident;
+                meter.hidden = false;
+                chapterError.textContent = '';
+                document.getElementById('chapter-number').textContent = label;
+                title.textContent = name;
+                this.progress(resident ? 90 : 0);
+                if (resident) return;
                 const [file, size] = chapterFiles[song];
                 const controller = new AbortController();
                 transfer = controller;
-                this.state = 'loading';
-                panel.hidden = false;
-                retry.hidden = true;
-                retry.onclick = () => this.open(song, name);
-                title.textContent = '正在加载 · ' + name;
-                bar.max = size;
-                bar.value = 0;
+                retry.onclick = () => this.open(song, name, label, color, false);
                 const timer = setTimeout(() => controller.abort(), 90000);
                 const download = async () => {
-                    const bytes = await loadResource(chapterFiles[song], (n, local) => {
-                        if (transfer !== controller) return;
-                        bar.value = n;
-                        title.textContent = (local ? '读取本地缓存 · ' : '下载 · ') + name + ' · ' + Math.floor(n * 100 / size) + '%';
+                    const bytes = await loadResource(chapterFiles[song], n => {
+                        if (transfer === controller) this.progress(Math.floor(n * 80 / size));
                     }, controller.signal);
                     if (transfer !== controller) return;
+                    this.progress(84);
                     engine.copyToFS('/' + file,bytes);
-                    title.textContent = name + ' · 正在准备赛道…';
+                    this.progress(86);
                     this.path = '/' + file;
                     this.state = 'ready';
                 };
@@ -334,22 +381,37 @@
             },
             fail(message) {
                 this.state = 'failed';
-                title.textContent = '加载失败 · ' + message;
+                meter.hidden = true;
+                chapterError.textContent = '加载失败 · ' + message;
                 retry.hidden = false;
                 retry.focus();
             },
+            reveal() { panel.classList.add('on-grid'); },
+            prepare() {
+                this.state = 'preparing';
+                cancel.hidden = true;
+                this.progress(92);
+            },
+            finish() {
+                this.progress(100);
+                this.state = 'leaving';
+                const exit = panel.animate([{opacity:1}, {opacity:0}], {delay:100,duration:180,fill:'backwards'});
+                exit.onfinish = () => { if (this.state === 'leaving') this.close(); };
+            },
+            cancel() { if (!cancel.hidden) this.close(); },
             close() {
                 transfer?.abort();
                 transfer = null;
                 this.state = 'idle';
                 panel.hidden = true;
+                panel.classList.remove('on-grid');
                 document.getElementById('canvas').focus();
             },
             retry() { retry.click(); }
         };
-        cancel.onclick = () => window.racePack.close();
+        cancel.onclick = () => window.racePack.cancel();
         document.addEventListener('keydown', event => {
-            if (!panel.hidden && event.key === 'Escape') window.racePack.close();
+            if (!panel.hidden && event.key === 'Escape') window.racePack.cancel();
         });
         // Request during the key gesture, even if the canvas has lost focus.
         // Keep loading panels and touch controls in the fullscreen document.
