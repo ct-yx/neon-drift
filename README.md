@@ -35,6 +35,8 @@ mkdir -p Build/Web
 godot --headless --path NeonDrift --editor --import
 godot --headless --path NeonDrift --export-release Web "$PWD/Build/Web/index.html"
 python3 tools/split_web.py Build/Web
+# 如需迁移上一版缓存，打包前再运行以下命令，传入上一版完整发布包
+# python3 tools/cache_upgrade.py Build/Web previous-web.zip
 python3 -m http.server 8776 --bind 127.0.0.1 --directory Build/Web
 ```
 
@@ -53,6 +55,8 @@ python3 -m http.server 8776 --bind 127.0.0.1 --directory Build/Web
 驾驶中或撞毁后进入结算前按 R，回到本赛段约 3 秒前。连续驾驶不足 3 秒时使用最早的可用记录。回溯后重新积累记录，不能跨越赛段或读档。结算页的 R 仍用于重试。
 
 ## 浏览器资源缓存
+
+首次下载前确认资源包，手机预选轻量，电脑预选高清。已选过时沿用选择，未选过但检测到旧版高清主包缓存时自动续载高清。轻量保留完整远景、音频和界面，降低六张大贴图的精度。设置 → 画面 → 资源包可切换，刷新后生效。高清只补齐缺失分片，切回轻量保留高清缓存。选择页显示预估压缩传输量，加载进度按解压后字节统计。
 
 主包和引擎按 4 MiB 切片压缩。章节资源与首次进赛共用的比赛语音按 2 MiB 切片，保留原音质。加载页可选择自动、4、8、20 或 32 个并发请求，选择保存在本机。自动模式从 20 个请求起步，按吞吐量和失败情况调整，最高 32 个。浏览器开启省流时，自动模式上限为 2 个。速度旁分别显示在途请求数和最近半秒收到数据的请求数，浏览器可复用底层连接。
 

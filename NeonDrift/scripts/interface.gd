@@ -11,11 +11,12 @@ const SCREEN := Vector2(1920,1080)
 const Book = preload("res://scripts/story.gd")
 const ROOT := ["故事模式","操作说明","设置","退出游戏"]
 const BREAK := ["继续疾驰","重新开始","设置","返回主菜单"]
-const OPT := ["主音量","音乐音量","音效音量","语音播报","震屏强度","全屏显示","特效质量","画质目标帧率","显示清晰度","操作方式","对手难度","显示帧率"]
+const OPT := ["主音量","音乐音量","音效音量","语音播报","震屏强度","全屏显示","特效质量","画质目标帧率","显示清晰度","操作方式","对手难度","显示帧率","资源包"]
 const QUALITY_IDS := [3,0,1,2] # Preserve stored medium/high/auto IDs.
 const OPTIONS := [0,1,2,6,3,4,5,7,8,9,10,11] # Profile order, including the existing fullscreen shortcut.
-const CHOICES := [["关","开"],["关","中","强"],["窗口","全屏"],["低","中","高","自动"],["自动","45","60","120"],["自动","70%","85%","100%","125%"],["自动","键鼠","触屏","手柄"],["弱","中","强"],["关","开"]]
-const CACHE_ROW := 12
+const CHOICES := [["关","开"],["关","中","强"],["窗口","全屏"],["低","中","高","自动"],["自动","45","60","120"],["自动","70%","85%","100%","125%"],["自动","键鼠","触屏","手柄"],["弱","中","强"],["关","开"],["轻量","高清"]]
+const TIER_ROW := 12
+const CACHE_ROW := 13
 var locked_until := 0.
 var confirm_until := 0.
 var cache_requested := false
@@ -174,14 +175,21 @@ func _navigate(dx: int, dy: int) -> void:
 		else: _focus(index+dy*3)
 	elif page!=&"help":
 		if page==&"settings" and game.web_display:
-			const ORDER := [0,1,2,3,9,10,4,5,6,7,8,11,12,13]
+			const ORDER := [0,1,2,3,9,10,4,5,6,7,8,11,12,13,14]
 			_focus(ORDER[posmod(ORDER.find(index)+(dy if dy!=0 else dx),ORDER.size())])
 		else: _focus(posmod(index+(dy if dy!=0 else dx),_count()))
 
 func _setting(row: int) -> int:
+	if row==TIER_ROW: return int(JavaScriptBridge.get_interface("window").neonTier.next)
 	if row==VOICE_ROW and banter.restore_in>0.: return 0
 	var value := int(game.profile.settings[game.Profile.OPTIONS[OPTIONS[row]]])
 	return QUALITY_IDS.find(value) if row==6 else value
+
+func _apply_choice(row: int, value: int) -> void:
+	if row==TIER_ROW:
+		JavaScriptBridge.get_interface("window").neonTier.select(value)
+	else:
+		game.change_option(OPTIONS[row],QUALITY_IDS[value] if row==6 else value)
 
 func _change(direction: int, wheel:=false) -> void:
 	var v := _setting(index)
@@ -191,7 +199,7 @@ func _change(direction: int, wheel:=false) -> void:
 	if v==_setting(index): return
 	changed_row=index
 	changed_at=age
-	game.change_option(OPTIONS[index],QUALITY_IDS[v] if index==6 else v)
+	_apply_choice(index,v)
 	Audio.play_once(&"ui_move")
 
 const GUIDE_BUTTON := Rect2(466,933,376,68)
@@ -272,7 +280,7 @@ func _region(i: int) -> Rect2:
 				if not game.web_display: return Rect2(136,285+90*i,1010,84)
 				if i<4: return Rect2(128,290+88*i,802,82)
 				if i in [9,10]: return Rect2(128,724+88*(i-9),802,82)
-				return Rect2(990,290+101*(5 if i==11 else i-4),802,94)
+				return Rect2(990,290+86*(i-6 if i>=11 else i-4),802,81)
 	return Rect2(131,927,302,81)
 
 func _set_volume(p: Vector2) -> void:
@@ -321,7 +329,7 @@ func _mouse(event: InputEventMouse) -> void:
 				changed_row=i
 				changed_at=age
 				choice=clampi(choice,0,choices-1)
-				game.change_option(OPTIONS[i],QUALITY_IDS[choice] if i==6 else choice)
+				_apply_choice(i,choice)
 			else: _accept()
 		return
 
@@ -555,7 +563,13 @@ func _settings() -> void:
 		var asking:=confirm_until>age
 		var label:="确认清空" if asking else "清空资源缓存"
 		var hint:="保留存档和设置，下次启动需重新加载资源" if asking or focused else ""
-		if cache_requested and not asking:
+		var tier=JavaScriptBridge.get_interface("window").neonTier
+		if not asking and not focused:
+			if not tier.saved: hint="无法记住资源选择，请允许网站存储"
+			elif tier.active!=tier.next:
+				hint="刷新后补齐高清资源，已缓存部分会复用" if tier.next==1 else "刷新后使用轻量资源，保留高清缓存"
+			elif index==TIER_ROW: hint="改变贴图精度，刷新页面后生效"
+		if cache_requested and not asking and focused:
 			match JavaScriptBridge.get_interface("window").neonCache.state:
 				"busy": label="正在清空…"
 				"done": hint="资源缓存已清空，存档和设置已保留"

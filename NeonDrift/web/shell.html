@@ -156,6 +156,20 @@
         #chapter #retry { background:var(--ink); color:#10132a }
         #chapter-error { max-width:70vw; overflow-wrap:anywhere }
         @media (max-height: 500px) { #credits { font-size:10px; top:4px; right:6px } }
+        #tiers {position:absolute;z-index:2;left:50%;bottom:max(6%,env(safe-area-inset-bottom));transform:translateX(-50%);
+            width:min(90vw,32rem);font:500 clamp(12px,2.8vmin,16px)/1.4 system-ui;text-align:center}
+        #tiers h2 {font-size:1em;letter-spacing:.18em;margin:0 0 .65em;text-shadow:0 1px 5px #000}
+        #tiers label {display:inline-block;width:48%;cursor:pointer}
+        #tiers input {position:absolute;opacity:0}
+        #tiers span {display:block;background:#090926ed;color:#dadcf9;border:1px solid #bbbdfa69;padding:.65em 0;transform:skew(-7deg)}
+        #tiers small {display:block;opacity:.9;font-size:.86em}
+        #tiers input:checked+span {background:#083242f5;color:#72faff;border-color:currentColor;box-shadow:inset 4px 0 #72faff}
+        #tiers input:focus-visible+span {outline:2px solid white}
+        #tiers button {display:block;margin:.65em auto 0;width:97%;border:0;padding:.7em;color:#070825;background:#62f6ff;
+            font:italic 800 1em system-ui;cursor:pointer;clip-path:polygon(2% 0,100% 0,98% 100%,0 100%)}
+        #loading.choosing #wordmark {top:26%;font-size:14vmin}
+        #loading.choosing #loading-panel,#loading.choosing #lanes {display:none}
+        @media(max-height:360px){#loading.choosing #wordmark{top:21%;font-size:11vmin} #tiers{bottom:3%}}
     </style>
     $GODOT_HEAD_INCLUDE
 </head>
@@ -171,6 +185,12 @@
         </select></label>
         <div id="horizon" aria-hidden="true"><div id="skyline"></div><div id="road"></div></div>
         <div id="wordmark">霓驰<small>NEON DRIFT</small></div>
+        <form id="tiers" hidden>
+            <h2>选择资源包 · 可在设置中更改</h2>
+            <label><input type="radio" name="tier" value="0"><span>轻量<small id="lite-size"></small></span></label>
+            <label><input type="radio" name="tier" value="1"><span>高清<small id="hd-size"></small></span></label>
+            <button type="submit">确认并加载　››</button>
+        </form>
         <section id="loading-panel" aria-label="游戏加载">
             <div class="loading-heading">
                 <span id="loading-phase" role="status">正在准备下载…</span>
@@ -208,7 +228,7 @@
         }
     </script>
     <script>
-        const engineReady = new Promise((resolve,reject) => {
+        const loadEngine = () => new Promise((resolve,reject) => {
             const script = document.createElement('script');
             script.src="$GODOT_URL";
             const timer=setTimeout(()=>reject(new Error('引擎连接超时，请检查网络并重试。')),45000);
@@ -298,7 +318,7 @@
             progress.max = total;
             progress.value = downloaded;
             percent.textContent = `${Math.floor(downloaded / total * 1000)/10}%`;
-            bytes.textContent = `${formatMiB(downloaded)} / ${formatMiB(total)} MiB`;
+            bytes.textContent = `已处理（解压后） ${formatMiB(downloaded)} / ${formatMiB(total)} MiB`;
         }
 
         // Preserve the last completed startup boundary if the tab is terminated.
@@ -342,6 +362,9 @@
 
         const chapterFiles = {};
         const bootFiles = {};
+        const tiers = null;
+        const resources = [...Object.values(bootFiles), ...Object.values(chapterFiles)];
+        if (tiers) resources.push(tiers.extra);
         const receiving = new Set();
         const requests = new Set();
         const readingLocal = new Set();
@@ -366,6 +389,11 @@
                 const out=new Uint8Array(size);
                 let written=0;
                 for (let [pos,left] of pieces) {
+                    if (typeof pos==='string') {
+                        const bytes=atob(pos);
+                        for (let i=0;i<left;i++) out[written++]=bytes.charCodeAt(i);
+                        continue;
+                    }
                     while (left>0) {
                         const i=Math.floor(pos/blockSize);
                         const url=blockKey(upgrade.hashes[i]);
@@ -396,14 +424,18 @@
             try {
                 const scope = new URL('.', document.baseURI).pathname;
                 const cache = await caches.open('neon-drift-resources:' + scope);
-                const keep = new Set([...Object.values(bootFiles), ...Object.values(chapterFiles)].map(cacheKey));
-                for (const entry of [...Object.values(bootFiles), ...Object.values(chapterFiles)]) {
+                const keep = new Set(resources.map(cacheKey));
+                for (const entry of resources) {
                     for (const hash of entry[3]) {
                         keep.add(blockKey(hash));
                         keep.add(partialKey(hash));
                     }
                 }
                 const keys = await cache.keys();
+                // Detect the previous HD-only build before old blocks are pruned.
+                const oldHD = upgrade?.hdOnly ? upgrade.hashes : [];
+                const hdKeys = new Set([...oldHD, ...(tiers?.extra[3] || [])].flatMap(h=>[blockKey(h),partialKey(h)]));
+                cachedHD = keys.some(k => hdKeys.has(k.url) || /\/(index|detail)\.pck$/.test(new URL(k.url).pathname));
                 for (const key of keys) {
                     const name = new URL(key.url).pathname.split('/').pop();
                     if (Object.hasOwn(bootFiles,name) && !keep.has(key.url)) {
@@ -420,6 +452,7 @@
                 return null;
             }
         }
+        let cachedHD = false;
         const resourceCache = openResourceCache();
         // Keep the Cache object open for later races. Never touch IndexedDB.
         window.neonCache = {
@@ -794,7 +827,7 @@
             }
         }
 
-        async function loadBlocks(entry, progress, signal) {
+        async function loadBlocks(entry, progress, signal, capacity=entry[1]) {
             const [file,size,,hashes,step=blockSize] = entry;
             const cache = await resourceCache;
             const started = performance.now();
@@ -805,7 +838,7 @@
                 await migrate(cache,legacy.get(file),hashes,progress).catch(()=>{});
                 await cache.delete(legacy.get(file)).catch(()=>{});
             }
-            const data = new Uint8Array(size);
+            const data = new Uint8Array(new ArrayBuffer(capacity),0,size);
             const counts = new Uint32Array(hashes.length);
             let misses = 0, writeErrors = 0;
             let total = 0;
@@ -861,11 +894,33 @@
         const loadedBootFiles=new Set();
         window.neonBoot = async (file, status, raw) => {
             const entry = bootFiles[file];
-            status.total = entry[1];
-            const data = await loadBlocks(entry, (n, local) => {
+            const hd = tiers && file==='index.pck' && window.neonTier?.active===1;
+            const entries = hd ? [entry,tiers.extra] : [entry];
+            status.total = entries.reduce((sum,item)=>sum+item[1],0);
+            const loaded = [0,0];
+            const capacity = hd ? tiers.length : entry[1];
+            const [base,detail] = await Promise.all(entries.map((item,i)=>loadBlocks(item,(n,local)=>{
                 (local ? readingLocal : downloading).add(file);
-                status.loaded = Math.max(status.loaded || 0,n);
-            });
+                loaded[i] = n;
+                status.loaded = loaded[0]+loaded[1];
+            },undefined,i ? item[1] : capacity)));
+            let data=base;
+            if (hd) {
+                // Grow backwards so no source byte is overwritten before it is copied.
+                data = base.buffer.byteLength===capacity ? new Uint8Array(base.buffer) : new Uint8Array(capacity);
+                if (data.buffer!==base.buffer) data.set(base);
+                let end=capacity, cursor=detail.length;
+                for (let i=tiers.spans.length-1;i>=0;i--) {
+                    const [from,to,n]=tiers.spans[i];
+                    const gap=end-to-n;
+                    data.set(detail.subarray(cursor-gap,cursor),to+n);
+                    cursor-=gap;
+                    data.copyWithin(to,from,from+n);
+                    end=to;
+                }
+                if (cursor!==end) throw new Error('高清资源索引不匹配');
+                data.set(detail.subarray(0,cursor));
+            }
             readingLocal.delete(file);
             downloading.delete(file);
             status.done = true;
@@ -1083,10 +1138,48 @@
             if (event.code==='F6' && document.activeElement.id==='canvas' &&
                 !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) event.preventDefault();
         },true);
+        async function chooseResources() {
+            const key='neon.resources.'+location.pathname;
+            const state=window.neonTier={
+                active:0, next:0, saved:true,
+                select(value) {
+                    this.next=Number(value);
+                    try { localStorage.setItem(key,String(this.next)); this.saved=true; }
+                    catch { this.saved=false; }
+                }
+            };
+            if (!tiers) return;
+            let choice;
+            try { choice=localStorage.getItem(key); } catch {}
+            if (choice!=='0' && choice!=='1') {
+                await resourceCache;
+                if (cachedHD) choice='1';
+                else {
+                    const mobile=navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+                        || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+                    const form=document.getElementById('tiers');
+                    form.elements.tier.value=mobile?'0':'1';
+                    const sizes=tiers.sizes.map(n=>Math.round(n/1048576));
+                    document.getElementById('lite-size').textContent='省流量 · 约 '+sizes[0]+' MiB';
+                    document.getElementById('hd-size').textContent='原始贴图 · 约 '+sizes[1]+' MiB';
+                    loading.classList.add('choosing');
+                    form.hidden=false;
+                    choice=await new Promise(resolve=>form.onsubmit=e=>{
+                        e.preventDefault();
+                        resolve(form.elements.tier.value);
+                    });
+                    form.hidden=true;
+                    loading.classList.remove('choosing');
+                }
+            }
+            state.select(choice);
+            state.active=state.next;
+        }
         async function startGame() {
             try {
                 phase.textContent = '正在连接并加载引擎…';
-                await engineReady;
+                await chooseResources();
+                await loadEngine();
                 const started = performance.now();
                 if (typeof Engine === 'undefined') throw new Error('游戏启动脚本下载失败。');
                 const missing = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED });

@@ -23,16 +23,36 @@ def group(name):
         return 'boss'
     return song if song in songs else 'base'
 
-def write_pack(target, header, entries, original):
+# Godot 4.7 GST2: keep the existing WebP mip chain below the largest level.
+# This preserves normal maps, material channels and the original resource paths.
+textures = {'orm','enamel','relief','aggregate','binder','film'}
+def lite_texture(data):
+    assert data[:4] == b'GST2' and struct.unpack_from('<I',data,36)[0] == 2
+    width,height,levels,fmt,length = struct.unpack_from('<HHIII',data,40)
+    assert width == height and width in (2048,4096) and levels and data[56:60] == b'RIFF'
+    head = bytearray(data[:52])
+    struct.pack_into('<II',head,8,width//2,height//2)
+    struct.pack_into('<HHI',head,40,width//2,height//2,levels-1)
+    return head + data[56+length:]
+
+def write_pack(target, header, entries, original, shared=None):
     index = []
     with target.open('wb') as out:
         out.write(header)
         for key, offset, size, digest, flags in entries:
             out.write(bytes(-out.tell() % 16))
-            index.append(key + struct.pack('<QQ16sI',out.tell()-len(header),size,digest,flags))
+            start = out.tell()
             original.seek(len(header) + offset)
             data = original.read(size)
             assert len(data) == size
+            if shared is not None:
+                name = key[4:].rstrip(b'\0').decode().split('/')[-1]
+                if name.endswith('.ctex') and name.split('.png-')[0] in textures:
+                    data = lite_texture(data)
+                    digest = hashlib.md5(data).digest()
+                    shared.add(name.split('.png-')[0])
+                    size = len(data)
+            index.append(key + struct.pack('<QQ16sI',start-len(header),size,digest,flags))
             out.write(data)
         out.write(bytes(-out.tell() % 16))
         table = out.tell()
@@ -77,6 +97,9 @@ with source.open('rb') as f:
     for song, entries in packs.items():
         if song == 'ending': continue
         target = site / (song + '.pck')
+        if song == 'base':
+            shared = set()
+            write_pack(site/'lite.pck',header,entries,f,shared)
         write_pack(target,header,entries,f)
         if song == 'base': continue
         if song != 'voices': assert len(entries) == (4 if song=='boss' else 2), song
@@ -84,7 +107,43 @@ with source.open('rb') as f:
         filename = f'{song}-{digest[:12]}.pck'
         target.replace(site / filename)
         manifest[song] = [filename,(site / filename).stat().st_size,digest]
-(site/'base.pck').replace(source)
+# Only distribute the missing high-resolution bytes and the original index.
+# The browser expands shared spans backwards in-place before filling the gaps.
+assert shared == textures
+hd = (site/'base.pck').read_bytes()
+lite = (site/'lite.pck').read_bytes()
+spans = []
+# Walk both file tables in lockstep. Only the six mip chains differ.
+def records(data):
+    index, = struct.unpack_from('<Q',data,32)
+    count, = struct.unpack_from('<I', data,index)
+    index += 4
+    for _ in range(count):
+        index += 4 + struct.unpack_from('<I',data,index)[0]
+        pos,size = struct.unpack_from('<QQ',data,index)
+        yield pos+len(header),size
+        index += 36
+
+for (a,n),(b,m) in zip(records(lite),records(hd)):
+    if n != m:
+        a,b,n = a+52,b+m-n+52,n-52
+    if n == 0: continue
+    if spans and a-spans[-1][0] == b-spans[-1][1]:
+        spans[-1][2] = a+n-spans[-1][0]
+    else:
+        spans.append([a,b,n])
+end = 0
+with (site/'detail.pck').open('wb') as extra:
+    for a,b,n in spans:
+        assert b >= a and lite[a:a+n] == hd[b:b+n]
+        extra.write(hd[end:b])
+        end = b+n
+    extra.write(hd[end:])
+hd_length = len(hd)
+print('HD reference:',len(hd),hashlib.sha256(hd).hexdigest())
+(site/'base.pck').unlink()
+(site/'lite.pck').replace(source)
+del hd,lite
 page = re.sub(r'"index.pck":\d+',f'"index.pck":{source.stat().st_size}',page)
 boot = {}
 parts = site/'blocks'
@@ -92,7 +151,7 @@ parts.mkdir(exist_ok=True)
 keep = set()
 # Keep the whole-file key so existing chapter caches remain valid.
 chapter_by_file = {row[0]: row for row in manifest.values()}
-for filename in ('index.pck', 'index.wasm', *chapter_by_file):
+for filename in ('index.pck', 'index.wasm', 'detail.pck', *chapter_by_file):
     part_size = (2 if filename in chapter_by_file else 4) * 1024 * 1024
     target = site / filename
     digest = hashlib.sha256()
@@ -131,6 +190,12 @@ loader.write_text(js)
 version = hashlib.sha256(loader.read_bytes()).hexdigest()[:12]
 page = page.replace('src="index.js"', f'src="index.js?v={version}"')
 page = page.replace('const chapterFiles = {};','const chapterFiles = '+json.dumps(manifest)+';')
+detail = boot.pop('detail.pck')
+def wire(entry):
+    return sum((parts/(key+'.bin')).stat().st_size for key in entry[3])
+light_bytes = sum(map(wire,boot.values()))
+tiers = dict(length=hd_length, extra=detail, spans=spans, sizes=[light_bytes,light_bytes+wire(detail)])
+page = page.replace('const tiers = null;', 'const tiers = '+json.dumps(tiers)+';')
 html.write_text(page.replace('const bootFiles = {};','const bootFiles = '+json.dumps(boot)+';'))
 credits = site / 'credits'
 credits.mkdir(exist_ok=True)
