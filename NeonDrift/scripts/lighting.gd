@@ -20,6 +20,7 @@ var count := 0
 var active := 0
 var reflections := 0
 var high := true
+var low := false
 var applied := false
 var env: Environment
 var limit := 0
@@ -134,12 +135,16 @@ func setup(root) -> void:
 	for g in game.vistas.finishes:
 		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 
-func quality(full: bool) -> void:
-	if applied and high==full: return
+func quality(full: bool, light:=false) -> void:
+	if applied and high==full and low==light: return
+	low=light
 	applied = true
 	high = full
-	limit = POOL if high else 38
+	limit = 8 if low else (POOL if high else 38)
 	if DisplayServer.get_name()=="headless": return
+	game.hud.use_light_lens(low)
+	game.pilot.light_sparks=low
+	key.shadow_enabled=not low
 	for i in range(limit,active): lamps[i].hide()
 	air.quality(high)
 	env.ssr_enabled = high
@@ -175,7 +180,7 @@ func _lamp(f: Transform3D, offset: Vector3, rgb: Color, power: float, reach: flo
 	count += 1
 
 func _image(x: float, d: float, h: float, kind: float) -> void:
-	if reflections>=sources.size(): return
+	if reflections>=sources.size() or (low and reflections>=4): return
 	sources[reflections] = Vector4(x,d,h,kind)
 	reflections+=1
 
@@ -427,7 +432,7 @@ func illuminate(s: float, time: float) -> void:
 		key.light_color=key.light_color.lerp(Color("ffdb99"),cue.z*.6)
 	key.light_specular = .042*(1.-tunnel)*(1.-wet)*(1.-.56*reveal)*(1.-.82*palette.y)
 	key.light_specular*=1.-.84*course.fan(s)
-	key.shadow_enabled = OS.has_feature("web") or tunnel<.98
+	key.shadow_enabled = not low and (OS.has_feature("web") or tunnel<.98)
 	env.volumetric_fog_density = .00138+.0021*tunnel+.0024*wet
 	if course.district(s): env.volumetric_fog_density*=1.-.58*Track.window(s,34800.,35150.,39300.,39650.)
 	env.ambient_light_energy = .32-.15*tunnel+.045*wet+flash*.36
@@ -454,8 +459,11 @@ func illuminate(s: float, time: float) -> void:
 		_lamp(vessel,Vector3(-26.,-2.,14.),ICE,arc*17.,20.,.23)
 		_lamp(vessel,Vector3(9.,-8.,6.),PINK,arc*15.,25.,.16)
 	air.advance(game,s,time,wet,surface_flash)
-	_bounce(s,road,wet,tunnel)
-	_fixtures(s,road,wet)
+	if low:
+		env.ambient_light_energy*=1.19
+	else:
+		_bounce(s,road,wet,tunnel)
+	if count<limit: _fixtures(s,road,wet)
 	for i in range(count,active): lamps[i].hide()
 	active=count
 	road.asphalt.set_shader_parameter("mirror",sources)

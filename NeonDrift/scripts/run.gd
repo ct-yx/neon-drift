@@ -218,6 +218,8 @@ func _ready() -> void:
 	if OS.has_feature("web"):
 		web_display = WebDisplay.new()
 		web_display.setup(get_window(),lighting)
+		get_window().size_changed.connect(_layout_web,CONNECT_DEFERRED)
+		_layout_web()
 		fps_window = JavaScriptBridge.get_interface("window")
 		RenderingServer.frame_post_draw.connect(_on_drawn)
 		fullscreen_callback = JavaScriptBridge.create_callback(_sync_fullscreen)
@@ -330,7 +332,7 @@ func _prime_rendering() -> void:
 	road.reset(ROUTE_SEED)
 	road.advance(965.,0.,0.,0.)
 	camera.follow(road.course,965.,0.,0.,0.,0.)
-	sky.advance(965.,0.,camera.fov,road.course,road.center)
+	sky.advance(965.,0.,camera.reference_fov,road.course,road.center)
 	var wall = road.barriers[0]
 	road.place_wall(wall,989.,-4.2,0,0.)
 	wall.body.show()
@@ -360,7 +362,7 @@ func _prime_rendering() -> void:
 	gate.mesh.hide()
 	road.reset(ROUTE_SEED)
 	camera.follow(road.course,0.,0.,0.,0.,0.)
-	sky.advance(0.,0.,camera.fov,road.course,road.center)
+	sky.advance(0.,0.,camera.reference_fov,road.course,road.center)
 
 # Draw the first-use effects before the audio clock starts. A single tiny
 # surface per shader is enough to request both WebGL lighting variants.
@@ -611,7 +613,7 @@ func _apply_settings() -> void:
 	if web_display: JavaScriptBridge.get_interface("window").neonFps(bool(profile.settings.show_fps))
 	traffic.difficulty = profile.settings.difficulty
 	controls.configure(profile.settings.controls)
-	if not web_display: lighting.quality(profile.settings.quality!=0)
+	if not web_display: lighting.quality(profile.settings.quality in [1,2],profile.settings.quality==3)
 	Audio.apply_settings(profile.settings)
 	camera.shake_strength = [0.,.52,1.][profile.settings.shake]
 	if web_display: web_display.configure(profile.settings.target_fps,profile.settings.resolution,profile.settings.quality)
@@ -1140,6 +1142,28 @@ func _autopilot() -> float:
 var credit_visible := true
 var fps_window: JavaScriptObject
 
+func _layout_web() -> void:
+	var win := get_window()
+	var wide := win.size.x*9 > win.size.y*16
+	var mode := Window.CONTENT_SCALE_ASPECT_EXPAND if wide else Window.CONTENT_SCALE_ASPECT_KEEP
+	if win.content_scale_aspect != mode: win.content_scale_aspect = mode
+	var width := maxf(1920.,1080.*win.size.x/maxi(1,win.size.y))
+	var margin := (width-1920.)*.5
+	ui.offset_left=margin
+	ui.offset_right=-margin
+	ui.veil.offset_left=-margin
+	ui.veil.offset_right=margin
+	ui.queue_redraw()
+	var safe = JavaScriptBridge.get_interface("window").neonInsets()
+	var left := maxf(0.,float(safe.left)*width-42.)
+	var right := maxf(0.,float(safe.right)*width-42.)
+	var top := maxf(0.,float(safe.top)*1080.-20.)
+	var bottom := maxf(0.,float(safe.bottom)*1080.-39.)
+	hud.safe=Vector4(left,top,right,bottom)
+	controls.safe=hud.safe
+	hud.queue_redraw()
+	controls.queue_redraw()
+
 func _on_drawn() -> void:
 	if profile.settings.show_fps: fps_window.neonDrawn()
 
@@ -1542,7 +1566,7 @@ func _update_display() -> void:
 	pilot.jet.set_shader_parameter("sprint",camera.sprint if active else 0.)
 	road.asphalt.set_shader_parameter("flow",flow)
 	hud.lens.set_shader_parameter("flow",Vector2(flow,arcade.flow_edge/.58 if active else 0.))
-	sky.advance(distance,world_time if story.active else elapsed,camera.fov,road.course,road.center)
+	sky.advance(distance,world_time if story.active else elapsed,camera.reference_fov,road.course,road.center)
 	if story.active: vistas.advance(distance,speed,world_time,hud,sky,road)
 	var city:int=story.chapter if story.active else 0
 	halo.listen(city)

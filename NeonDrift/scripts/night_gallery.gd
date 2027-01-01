@@ -107,7 +107,7 @@ func handle(ui,event:InputEvent) -> bool:
 	var b:int=event.button_index if event is InputEventJoypadButton and event.pressed else -1
 	var click:bool=event is InputEventMouseButton and event.pressed
 	var p:=Vector2.ZERO
-	if click:p=event.position*SCREEN/ui.size.max(Vector2.ONE)
+	if click:p=(event.position-ui.position)*SCREEN/ui.size.max(Vector2.ONE)
 	if key in [KEY_F6,KEY_G] and (event.echo or event.ctrl_pressed or event.meta_pressed or event.alt_pressed): return false
 	if key in [KEY_F6,KEY_G] or b==JOY_BUTTON_Y:
 		if opened:_back(ui,true)

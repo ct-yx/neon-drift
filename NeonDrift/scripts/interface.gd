@@ -12,8 +12,9 @@ const Book = preload("res://scripts/story.gd")
 const ROOT := ["故事模式","操作说明","设置","退出游戏"]
 const BREAK := ["继续疾驰","重新开始","设置","返回主菜单"]
 const OPT := ["主音量","音乐音量","音效音量","语音播报","震屏强度","全屏显示","特效质量","画质目标帧率","显示清晰度","操作方式","对手难度","显示帧率"]
+const QUALITY_IDS := [3,0,1,2] # Preserve stored medium/high/auto IDs.
 const OPTIONS := [0,1,2,6,3,4,5,7,8,9,10,11] # Profile order, including the existing fullscreen shortcut.
-const CHOICES := [["关","开"],["关","中","强"],["窗口","全屏"],["中","高","自动"],["自动","45","60","120"],["自动","70%","85%","100%","125%"],["自动","键鼠","触屏","手柄"],["弱","中","强"],["关","开"]]
+const CHOICES := [["关","开"],["关","中","强"],["窗口","全屏"],["低","中","高","自动"],["自动","45","60","120"],["自动","70%","85%","100%","125%"],["自动","键鼠","触屏","手柄"],["弱","中","强"],["关","开"]]
 const CACHE_ROW := 12
 var locked_until := 0.
 var confirm_until := 0.
@@ -179,7 +180,8 @@ func _navigate(dx: int, dy: int) -> void:
 
 func _setting(row: int) -> int:
 	if row==VOICE_ROW and banter.restore_in>0.: return 0
-	return int(game.profile.settings[game.Profile.OPTIONS[OPTIONS[row]]])
+	var value := int(game.profile.settings[game.Profile.OPTIONS[OPTIONS[row]]])
+	return QUALITY_IDS.find(value) if row==6 else value
 
 func _change(direction: int, wheel:=false) -> void:
 	var v := _setting(index)
@@ -189,7 +191,7 @@ func _change(direction: int, wheel:=false) -> void:
 	if v==_setting(index): return
 	changed_row=index
 	changed_at=age
-	game.change_option(OPTIONS[index],v)
+	game.change_option(OPTIONS[index],QUALITY_IDS[v] if index==6 else v)
 	Audio.play_once(&"ui_move")
 
 const GUIDE_BUTTON := Rect2(466,933,376,68)
@@ -280,7 +282,7 @@ func _set_volume(p: Vector2) -> void:
 		game.change_option(drag,level)
 
 func _mouse(event: InputEventMouse) -> void:
-	var p := event.position*SCREEN/size.max(Vector2.ONE)
+	var p := (event.position-position)*SCREEN/size.max(Vector2.ONE)
 	var click: bool = event is InputEventMouseButton and event.pressed
 	if event is InputEventMouseButton and not event.pressed:
 		if drag>=0: game.save_options()
@@ -318,7 +320,8 @@ func _mouse(event: InputEventMouse) -> void:
 				var choice := floori((p.x-row.position.x-216.)/((row.size.x-244.)/choices))
 				changed_row=i
 				changed_at=age
-				game.change_option(OPTIONS[i],clampi(choice,0,choices-1))
+				choice=clampi(choice,0,choices-1)
+				game.change_option(OPTIONS[i],QUALITY_IDS[choice] if i==6 else choice)
 			else: _accept()
 		return
 
@@ -735,6 +738,9 @@ func _radio_caption() -> void:
 	_caption(s,y,31,face,Color(W,a))
 
 func _draw() -> void:
+	if position.x>0. and (page in [&"settings",&"chapters",&"help",&"intro",&"standings",&"summary",&"results"] or gallery.opened):
+		var edge := position.x
+		for x in [-edge,size.x]: draw_rect(Rect2(x,0,edge,size.y),DARK)
 	draw_set_transform(Vector2.ZERO,0.,size/SCREEN)
 	if game.rewind.feedback>0. and game.phase==game.Phase.RUNNING:
 		var a:float = smoothstep(0.,.25,game.rewind.feedback)
@@ -792,7 +798,7 @@ func _end_titles() -> void:
 	var t:float=b.death
 	if b.daylight>.02:
 		var c:Camera3D=game.camera
-		var sun:=c.unproject_position(c.global_position+Vector3(-.295,.118,-1.)*250.)*SCREEN/size
+		var sun:=(c.unproject_position(c.global_position+Vector3(-.295,.118,-1.)*250.)-position)*SCREEN/size
 		var line:=SCREEN*.5-sun
 		for i in 4:
 			var a:Vector2=sun+line*[.46,1.25,1.72,2.1][i]

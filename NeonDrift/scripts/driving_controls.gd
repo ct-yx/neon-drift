@@ -1,5 +1,6 @@
 extends Control
 ## Touch, mouse and gamepad share the same driving actions and menu handlers.
+var safe := Vector4.ZERO
 const SCREEN := Vector2(1920, 1080)
 const LEFT := Rect2(58, 772, 213, 196)
 const RIGHT := Rect2(278, 772, 213, 196)
@@ -161,7 +162,9 @@ func _action(action: StringName, pressed: bool) -> void:
 	game.route_input(event)
 
 func _drive_touch(event: InputEvent) -> void:
-	var point: Vector2 = event.position * SCREEN / size.max(Vector2.ONE)
+	var point: Vector2 = event.position
+	point.x -= safe.x if point.x<size.x*.5 else size.x-SCREEN.x-safe.z
+	point.y -= safe.y if point.y<540. else -safe.w
 	var finger: int = event.index
 	var action: StringName = _fingers.get(finger, &"")
 	if event is InputEventScreenDrag:
@@ -209,8 +212,12 @@ func _drive_touch(event: InputEvent) -> void:
 
 # Local artwork coordinates are independent of the rectangular touch targets.
 func _at(rect:Rect2, mirror:=1.) -> void:
-	var scale := size / SCREEN
+	var scale := Vector2.ONE
 	var center := rect.get_center() if guide.preview==Vector2.ZERO else guide.preview
+	if guide.preview==Vector2.ZERO:
+		center.x += safe.x if center.x<960. else size.x-SCREEN.x-safe.z
+		center.y += safe.y if center.y<540. else -safe.w
+	else: center.x+=(size.x-SCREEN.x)*.5
 	var zoom := 1. if guide.preview==Vector2.ZERO else .56
 	draw_set_transform(center*scale,0.,scale*Vector2(mirror,1.)*zoom)
 

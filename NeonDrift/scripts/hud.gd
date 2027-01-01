@@ -30,7 +30,14 @@ const DISTRICTS := ["DUSK GRID","MIDNIGHT FLUX","ULTRAVIOLET"]
 var region := ""
 var region_start := 0.
 var region_alpha := 0.
-var lens := Geo.paint(preload("res://shaders/lens.gdshader"))
+var safe := Vector4.ZERO
+var full_lens := Geo.paint(preload("res://shaders/lens.gdshader"))
+var light_lens := Geo.paint(preload("res://shaders/lens_light.gdshader"))
+var lens := full_lens
+
+func use_light_lens(low:bool) -> void:
+	lens=light_lens if low else full_lens
+	$Lens.material=lens
 var kmh := -1
 var meters := -1
 var tier := 0
@@ -72,7 +79,7 @@ func _project(s: float, x: float, height: float) -> Vector2:
 	if game.camera.is_position_behind(point):
 		return Vector2(-500.,-500.)
 	var screen: Vector2 = game.camera.unproject_position(point)
-	return screen*Vector2(1920,1080)/size.max(Vector2.ONE)
+	return screen-Vector2((size.x-1920.)*.5,0.)
 
 func _feedback(kind: StringName, source: StringName, _s: float, x: float, value: float) -> void:
 	if kind==&"reward" and source in [&"cell",&"air"]:
@@ -225,11 +232,15 @@ func _draw() -> void:
 	# The lens is a separate child. Keep the road, wind and impact visible
 	# through a finish, without a second set of instruments behind the result.
 	if game.phase!=game.Phase.RUNNING: return
+	draw_set_transform(Vector2(safe.x,safe.y))
 	route_map.paint(self,game)
+	if game.night.active(): _night()
+	draw_set_transform(Vector2(safe.x,-safe.w))
 	_instruments()
+	draw_set_transform(Vector2(size.x-1920.-safe.z,-safe.w))
 	if game.boss(): _interceptor()
 	elif game.story.active: _race()
-	if game.night.active(): _night()
+	draw_set_transform(Vector2((size.x-1920.)*.5,0.))
 	_rear_warning()
 
 func _night() -> void:
@@ -297,6 +308,7 @@ func _interceptor() -> void:
 	var d:float=target-game.pilot.lateral
 	if absf(d)>2.7:
 		var dir:=signf(d)
+		draw_set_transform(Vector2((size.x-1920.)*.5,0.))
 		var tip:=Vector2(960.+dir*193.,824.)
 		var v:=Vector2(13.*dir,0.)
 		var a:=Vector2(0.,12.)

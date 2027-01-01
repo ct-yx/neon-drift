@@ -1,0 +1,32 @@
+diff --git a/NeonDrift/scripts/craft.gd b/NeonDrift/scripts/craft.gd
+index 5e48af3..0ba0ee3 100644
+--- a/NeonDrift/scripts/craft.gd
++++ b/NeonDrift/scripts/craft.gd
+@@ -555,0 +556,2 @@ func drive(axis: float, travel: float, dt: float, course: Track, station: float,
++var light_sparks := false
++
+@@ -565,0 +568 @@ func animate(elapsed: float, dt: float, ratio: float, thrust: float, corner := 0
++	if light_sparks: sparks=ceili(sparks*.28)
+@@ -646 +649 @@ func impact(side: float) -> void:
+-	debris.visible_instance_count = debris.instance_count
++	debris.visible_instance_count = ceili(debris.instance_count*.32) if light_sparks else debris.instance_count
+@@ -653 +656 @@ func tumble(t: float) -> void:
+-	for i in fragments.size():
++	for i in debris.visible_instance_count:
+diff --git a/NeonDrift/scripts/eclipse.gd b/NeonDrift/scripts/eclipse.gd
+index 9d8fe4c..95ac853 100644
+--- a/NeonDrift/scripts/eclipse.gd
++++ b/NeonDrift/scripts/eclipse.gd
+@@ -568 +568,2 @@ func camera_pose() -> void:
+-	cam.fov=fov
++	game.camera.reference_fov=fov
++	game.camera._frame_view()
+diff --git a/NeonDrift/scripts/eclipse_art.gd b/NeonDrift/scripts/eclipse_art.gd
+index d862c52..7dacb55 100644
+--- a/NeonDrift/scripts/eclipse_art.gd
++++ b/NeonDrift/scripts/eclipse_art.gd
+@@ -247,0 +248 @@ func _burst(origin:Vector3,t:float,r:float,n:int,foam:=false) -> void:
++	if game.lighting.low: n=ceili(n*.35)
+@@ -516 +517 @@ func _wreck() -> void:
+-	spray.visible_instance_count=spray.instance_count if breaking else 0
++	spray.visible_instance_count=(ceili(spray.instance_count*.33) if game.lighting.low else spray.instance_count) if breaking else 0

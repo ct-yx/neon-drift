@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>$GODOT_PROJECT_NAME</title>
     <style>
         :root {
@@ -320,6 +320,14 @@
             if (stage) phase.textContent=stage+'…';
         };
         window.addEventListener('pagehide',()=>window.neonStage(''),{once:true});
+        const insetProbe=document.createElement('div');
+        insetProbe.style.cssText='position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+        document.body.append(insetProbe);
+        window.neonInsets=()=>{
+            const style=getComputedStyle(insetProbe);
+            return {left:parseFloat(style.paddingLeft)/innerWidth,right:parseFloat(style.paddingRight)/innerWidth,
+                top:parseFloat(style.paddingTop)/innerHeight,bottom:parseFloat(style.paddingBottom)/innerHeight};
+        };
         const parallel=document.getElementById('parallel');
         try { parallel.value=localStorage.getItem('neon.parallel') || '0'; } catch {}
         window.neonParallel=Number(parallel.value);
@@ -448,6 +456,9 @@
                     signal:controller.signal, cache:reload?'reload':'default',
                     headers:range ? {Range:range} : {}
                 });
+                if (range && response.status===206 && response.headers.has('Content-Range') &&
+                    !response.headers.get('Content-Range').startsWith('bytes '+range.slice(6)+'/'))
+                    throw new Error('区间位置异常');
                 if (range && response.ok && response.status!==206)
                     throw Object.assign(new Error('服务器未返回指定区间'),{rangeUnsupported:true});
                 if (!response.ok) throw new Error('HTTP '+response.status);
@@ -471,8 +482,55 @@
             }
         }
 
+        // Transfer streams when supported. No SharedArrayBuffer or isolation headers required.
+        function processor() {
+            self.onmessage=async ({data})=>{
+                if (data.input) {
+                    try {
+                        const decoded=data.input.pipeThrough(new DecompressionStream('gzip'));
+                        await decoded.pipeTo(data.output);
+                    } catch (e) { await data.output.abort(e).catch(()=>{}); }
+                } else {
+                    try { data.reply.postMessage(await crypto.subtle.digest('SHA-256',data.bytes)); }
+                    catch { data.reply.postMessage(null); }
+                }
+            };
+        }
+        let worker=null;
+        if (window.Worker) {
+            try {
+                const src=URL.createObjectURL(new Blob(['('+processor.toString()+')()'],{type:'text/javascript'}));
+                worker=new Worker(src);
+                URL.revokeObjectURL(src);
+                worker.onerror=()=>{ worker=null; };
+            } catch { /* use native streams on the page */ }
+        }
+        function decompress(stream) {
+            if (worker) {
+                const pipe=new TransformStream();
+                try {
+                    worker.postMessage({input:stream,output:pipe.writable},[stream,pipe.writable]);
+                    return pipe.readable;
+                } catch { /* Safari without transferable streams */ }
+            }
+            return stream.pipeThrough(new DecompressionStream('gzip'));
+        }
+        async function checksum(part) {
+            if (worker && part.byteLength<=blockSize) {
+                const copy=part.slice();
+                const {port1,port2}=new MessageChannel();
+                const result=await new Promise(resolve=>{
+                    const timer=setTimeout(()=>resolve(null),8000);
+                    port1.onmessage=e=>{clearTimeout(timer);resolve(e.data);};
+                    worker.postMessage({bytes:copy,reply:port2},[copy.buffer,port2]);
+                });
+                port1.close();
+                if (result) return result;
+            }
+            return crypto.subtle.digest('SHA-256',part);
+        }
         async function verify(part, expected) {
-            const sum = new Uint8Array(await crypto.subtle.digest('SHA-256',part));
+            const sum = new Uint8Array(await checksum(part));
             if (Array.from(sum,b=>b.toString(16).padStart(2,'0')).join('') !== expected)
                 throw new Error('资源校验失败');
         }
@@ -586,23 +644,81 @@
                 queue.shift()();
             }
         }
+        let dips=0, lastCut=-Infinity;
+        function easeOff() {
+            if (window.neonParallel || performance.now()-lastCut<6000) return;
+            lastCut=performance.now();
+            limit=Math.max(Math.min(6,ceiling),limit-2);
+        }
         function sampleRate(bytes) {
             sampled+=bytes;
             const now=performance.now();
             if (window.neonParallel || now-since<2500) return;
             const rate=sampled/(now-since);
-            if (queue.length && rate>=lastRate*.95) limit=Math.min(ceiling,limit+4);
-            else if (lastRate && rate<lastRate*.65) limit=Math.max(Math.min(4,ceiling),Math.floor(limit*.75));
-            lastRate=rate;
+            dips=lastRate && rate<lastRate*.75 ? dips+1 : 0;
+            if (queue.length && dips>=2) easeOff();
+            else if (queue.length && rate>=lastRate*.95 && now-lastCut>5000)
+                limit=Math.min(ceiling,limit+4);
+            lastRate=lastRate ? lastRate*.65+rate*.35 : rate;
             sampled=0;
             since=now;
             dispatch();
+        }
+
+        // Only configure trusted HTTPS origins hosting the identical export and allowing CORS.
+        const mirrors=(window.neonMirrors || []).filter(base=>base.startsWith('https://'));
+        let originIndex=0;
+        function resourceURL(local,attempt,seed) {
+            if (!mirrors.length) return local;
+            const index=(seed+attempt)%(mirrors.length+1);
+            if (!index) return local;
+            const path=new URL(local).pathname.slice(new URL('.',document.baseURI).pathname.length);
+            return new URL(path,mirrors[index-1].replace(/\/?$/,'/')).href;
+        }
+        // Hand off only decoded PCK tails, never random offsets in a gzip stream.
+        async function splitTail(file,offset,target,start,count,signal,seed,progress) {
+            const chunk=Math.ceil((target.length-start)/count);
+            const lengths=new Uint32Array(count);
+            busy+=count-1;
+            try {
+                const jobs=Array.from({length:count},async (_,i)=>{
+                    const a=start+i*chunk,b=Math.min(a+chunk,target.length);
+                    const range='bytes='+(offset+a)+'-'+(offset+b-1);
+                    const url=resourceURL(new URL(file,document.baseURI).href,0,seed+i);
+                    let cursor=a;
+                    await receive(url,signal,async stream=>{
+                        const reader=stream.getReader();
+                        try {
+                            while (true) {
+                                const {done,value}=await reader.read();
+                                if (done) break;
+                                if (cursor+value.length>b) throw new Error('区间长度异常');
+                                target.set(value,cursor);
+                                cursor+=value.length;
+                                lengths[i]=cursor-a;
+                                progress(start+lengths.reduce((sum,n)=>sum+n,0));
+                            }
+                        } finally {reader.releaseLock();}
+                    },false,range,12000);
+                    if (cursor!==b) throw new Error('区间不完整');
+                });
+                const results=await Promise.allSettled(jobs);
+                let contiguous=start;
+                for (let i=0;i<count;i++) {
+                    contiguous+=lengths[i];
+                    if (results[i].status==='rejected') break;
+                }
+                return contiguous;
+            } finally { busy-=count-1; dispatch(); }
         }
 
         // Keep decoded bytes. A Range on the original PCK/WASM can continue
         // a broken gzip stream without restarting the compressed block.
         async function downloadBlock(file, offset, target, hash, update, signal, cache) {
             const key=partialKey(hash);
+            const seed=originIndex++;
+            const began=performance.now();
+            let split=false;
             let used=0, saved=0, lastSave=performance.now();
             const prior=cache && await cache.match(key).catch(()=>null);
             if (prior) {
@@ -629,8 +745,10 @@
                 const start=used;
                 const range=start || attempt%2 ? 'bytes='+(offset+start)+'-'+(offset+target.length-1) : null;
                 try {
-                    await receive(range ? new URL(file,document.baseURI).href : blockKey(hash),signal,async stream=>{
-                        const body=range ? stream : stream.pipeThrough(new DecompressionStream('gzip'));
+                    const local=range ? new URL(file,document.baseURI).href : blockKey(hash);
+                    let helpers=0;
+                    await receive(resourceURL(local,attempt,seed),signal,async stream=>{
+                        const body=range ? stream : decompress(stream);
                         const reader=body.getReader();
                         try {
                             while (true) {
@@ -639,10 +757,23 @@
                                 target.set(value,used);
                                 used+=value.length;
                                 update(used,false);
+                                const elapsed=performance.now()-began;
+                                const left=target.length-used;
+                                if (!split && file.endsWith('.pck') && !queue.length && busy<=4 &&
+                                    limit>busy && left>786432 && elapsed>4500 && left*elapsed>used*3500) {
+                                    helpers=Math.min(3,limit-busy+1,Math.ceil(left/786432));
+                                    split=true;
+                                    await reader.cancel().catch(()=>{});
+                                    break;
+                                }
                                 if (used-saved>=262144 && performance.now()-lastSave>=5000) await checkpoint();
                             }
                         } finally { reader.releaseLock(); }
                     },attempt>1,range,attempt ? 20000 : 12000);
+                    if (helpers) {
+                        const lanes=Math.min(helpers,Math.max(1,limit-busy+1));
+                        used=await splitTail(file,offset,target,used,lanes,signal,seed,n=>update(n,false));
+                    }
                     if (used!==target.length) throw new Error('资源包不完整');
                     await verify(target,hash);
                     if (cache && (saved || prior)) await cache.delete(key).catch(()=>{});
@@ -654,7 +785,7 @@
                         if (cache) await cache.delete(key).catch(()=>{});
                     } else await checkpoint();
                     if (signal?.aborted || attempt>=6) throw error;
-                    if (!window.neonParallel) limit=Math.max(Math.min(4,ceiling),limit-1);
+                    easeOff();
                 } finally {
                     busy--;
                     dispatch();

@@ -14,11 +14,18 @@ var offset := 0.
 var tilt := 0.
 var shake_strength := 1.
 var finish_view := Transform3D.IDENTITY
+# The animation specifies horizontal FOV at 16:9. Preserve vertical framing.
+var reference_fov := 75.
+func _frame_view() -> void:
+	var view := get_viewport().get_visible_rect().size
+	var ratio := maxf(1.,view.x*9./(view.y*16.))
+	fov = rad_to_deg(2.*atan(tan(deg_to_rad(reference_fov)*.5)*ratio))
+
 var finish_fov := 75.
 
 func start_finish() -> void:
 	finish_view = transform
-	finish_fov = fov
+	finish_fov = reference_fov
 
 func finish_shot(hull:Transform3D,t:float,entry_x:float,link:bool) -> void:
 	# Swing in from the open side of the road. The origin moves with
@@ -31,7 +38,8 @@ func finish_shot(hull:Transform3D,t:float,entry_x:float,link:bool) -> void:
 	var shot := Transform3D(Basis.looking_at(aim-eye),eye)
 	var blend := smoothstep(0.,.53,t)
 	transform = finish_view.interpolate_with(hull*shot,blend)
-	fov = lerpf(finish_fov,58.-5.*sweep,blend)
+	reference_fov = lerpf(finish_fov,58.-5.*sweep,blend)
+	_frame_view()
 
 func grid_shot(track:Basis,seconds:float,link:bool) -> void:
 	# Sweep from a high view of the grid down to the rear quarter, then
@@ -45,7 +53,8 @@ func grid_shot(track:Basis,seconds:float,link:bool) -> void:
 	var aim := Vector3(0.,lerpf(2.4,1.64,drop),lerpf(-5.,-1.,drop))
 	var shot := Transform3D(track*Basis.looking_at(aim-eye),track*eye)
 	transform = shot.interpolate_with(transform,settle)
-	fov = lerpf(lerpf(62.,53.,drop),fov,settle)
+	reference_fov = lerpf(lerpf(62.,53.,drop),reference_fov,settle)
+	_frame_view()
 
 # Keep the field of view open while carrying speed from nitro into a strip.
 # Blend out with the actual coast so steering is readable at the exit.
@@ -67,8 +76,8 @@ func follow(course: Track, s: float, x: float, velocity: float, ratio: float, dt
 	shake += smoothstep(1.21,1.5,damage)*.54
 	shake *= shake_strength
 	var shake_age := crash_time if crash_time>=0. else 1.5-damage
-	fov = 75.+27.*smoothstep(0.,1.,hyper)+8.*sprint+tumbling*4.+launch*4.1*(1.-hyper)
-	fov += 7.*smoothstep(0.,1.,nitro_zoom)
+	reference_fov = 75.+27.*smoothstep(0.,1.,hyper)+8.*sprint+tumbling*4.+launch*4.1*(1.-hyper)
+	reference_fov += 7.*smoothstep(0.,1.,nitro_zoom)
 	offset = lerpf(offset,x+velocity*.045,blend)
 	var center := course.frame(s)
 	var lift := course.depth(s)
@@ -82,14 +91,14 @@ func follow(course: Track, s: float, x: float, velocity: float, ratio: float, dt
 		var range_to_ship:float=(course.fork+course.merge)*.5-s
 		flyby=Track.window(range_to_ship,-46.,80.,266.,492.)*(1.-smoothstep(11.,20.,absf(x)))
 		overlook_ship=Track.window(range_to_ship,-132.,-3.,79.,203.)*smoothstep(13.,22.,x*course.express)
-		fov+=6.*flyby+4.*overlook_ship
+		reference_fov+=6.*flyby+4.*overlook_ship
 	var fan:=maxf(course.fan(s),open)
 	var dive:=Track.window(s,course.sight-140.,course.sight,course.sight_end,course.sight_end+95.) if course.delta!=0. else 0.
 	var plunge:=dive if course.delta<0. else 0.
 	var atrium:=open if course.atrium else 0.
 	var mirror:float=get_parent().events.horizons.ceiling if is_inside_tree() else 0.
 	var eclipse:float=get_parent().events.horizons.eclipse if is_inside_tree() else 0.
-	fov+=plunge*5.+atrium*4.
+	reference_fov+=plunge*5.+atrium*4.
 	var sweep:=Track.window(s,13050.,13200.,14200.,14400.) if course.district(s) else 0.
 	var overlook:=Track.window(s,35040.,35290.,39200.,39500.) if course.district(s) else 0.
 	var skyline:=0.
@@ -100,7 +109,7 @@ func follow(course: Track, s: float, x: float, velocity: float, ratio: float, dt
 	var gorge:=Track.window(s,Track.Dusk.LIP-165.,Track.Dusk.LIP+66.,Track.Dusk.BANK-85.,Track.Dusk.BANK+120.) if course.city==0 else 0.
 	var descent:=Track.window(s,3690.,3910.,4960.,5190.) if course.city==0 else 0.
 	length+=gorge*5.8+descent*1.4
-	fov+=gorge*5.+descent*3.
+	reference_fov+=gorge*5.+descent*3.
 	# Compensate for the wider lens to keep the ship prominent.
 	length-=sprint*2.75
 	length+=mirror*9.6+eclipse*2.5+atrium*(3.8+survey*4.4)+dive*1.45
@@ -151,7 +160,7 @@ func follow(course: Track, s: float, x: float, velocity: float, ratio: float, dt
 		position=center.basis*Vector3(x+lean+sx,rise+sy,boom)
 		var incline:=-.081-ratio*.023-spread*(.015 if course.stage()==1 else .087)
 		basis=view*Basis.from_euler(Vector3(incline+loop*.025-tumbling*.073,-velocity*.002,tilt))
-		fov+=spread*4.+loop*5.
+		reference_fov+=spread*4.+loop*5.
 		# Show the underside of the planet between contacts, returning to
 		# chase view before the next electrode. Respect reduced camera motion.
 		if loop>0. and shake_strength>0.:
@@ -161,7 +170,7 @@ func follow(course: Track, s: float, x: float, velocity: float, ratio: float, dt
 			var frame:=center.basis*Basis.looking_at(pivot-arc_eye,Vector3.UP)
 			position=position.lerp(center.basis*arc_eye,orbit)
 			basis=basis.slerp(frame,orbit)
-			fov=lerpf(fov,80.,orbit)
+			reference_fov=lerpf(reference_fov,80.,orbit)
 		return
 	if open>0.:
 		# Aim along the chosen deck, even while the lagging camera crosses
@@ -194,3 +203,4 @@ func follow(course: Track, s: float, x: float, velocity: float, ratio: float, dt
 	tilt = lerpf(tilt,atan2(center.basis.x.y,center.basis.y.y)*.87-velocity*.00265-drift*.075,blend)
 	rotation = Vector3(pitch-.081-ratio*.023-tumbling*.073-lift*.055-fan*.096-overlook*.039+skyline*.051+open*.051+flyby*.161-overlook_ship*.461-survey*(.071+.12*atrium)-.055*plunge,heading-velocity*.002,
 		tilt+sin(shake_age*163.)*shake*.023)
+	_frame_view()

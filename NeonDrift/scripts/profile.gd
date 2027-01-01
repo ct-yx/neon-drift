@@ -1,7 +1,7 @@
 extends RefCounted
 ## All paths stay relative to this Godot user's data directory, including in CI.
 const OPTIONS := ["master","music","sfx","shake","fullscreen","quality","voice","target_fps","resolution","controls","difficulty","show_fps"]
-const OPTION_MAX := {"shake":2,"quality":2,"target_fps":3,"resolution":4,"controls":3,"difficulty":2,"show_fps":1}
+const OPTION_MAX := {"shake":2,"quality":3,"target_fps":3,"resolution":4,"controls":3,"difficulty":2,"show_fps":1}
 const DEFAULTS := {"master":85,"music":70,"sfx":85,"shake":2,"fullscreen":false,"quality":2,"voice":true,"target_fps":0,"resolution":0,"controls":0,"difficulty":1,"show_fps":0}
 const PATH:="user://night_profile.json"
 var path:=PATH

@@ -2,7 +2,7 @@ extends RefCounted
 ## Calibrate on the menu, then watch sustained load during a race.
 const FPS := [0, 45, 60, 120]
 const MANUAL_SCALES := [0., .70, .85, 1., 1.25]
-const SCALES := [1.25, 1., .85, .70, .55]
+const SCALES := [1.25, 1., .85, .70, .55, .45, .40]
 const PATH := "user://web_display.cfg"
 
 var window: Window
@@ -18,7 +18,7 @@ var _rates := {}
 var _active := false
 var _quality := -1
 var lighting
-var _high := true
+var _tier := 2 # low / medium / high
 var _watch_time := 0.
 var _frames := 0
 var _slow_windows := 0
@@ -32,14 +32,14 @@ var _samples: Array[float] = []
 var _elapsed := 0.
 var _warmup := .25
 var _previous := 0
-var _ios := false
+var _mobile := false
 var _document: JavaScriptObject
 
 func setup(view: Window, lights) -> void:
 	lighting=lights
 	window = view
-	_ios = bool(JavaScriptBridge.get_interface("window").neonIOS)
-	if _ios: window.scaling_3d_scale = .70
+	_mobile = bool(JavaScriptBridge.eval("window.neonIOS || /Android/.test(navigator.userAgent)"))
+	if _mobile: window.scaling_3d_scale = .70
 	_document = JavaScriptBridge.get_interface("document")
 	window.size_changed.connect(_recalibrate)
 
@@ -48,7 +48,7 @@ func configure(new_fps: int, new_scale: int, quality: int) -> void:
 	fps_option = new_fps
 	scale_option = new_scale
 	_quality = quality
-	_effects(quality!=0)
+	_effects(_initial_tier())
 	_key = ""
 	_recalibrate()
 
@@ -61,13 +61,13 @@ func _recalibrate() -> void:
 	if not _active: return
 	var browser_rate = JavaScriptBridge.eval("window.neonDriftRefreshRate || 60")
 	refresh = 120 if float(browser_rate) >= 112. else 60
-	var new_key := ("ios-v1-" if _ios else "v4-") + "%dx%d-%d-%d-%d" % [window.size.x, window.size.y, refresh, fps_option, _quality]
+	var new_key := "v5-" + "%dx%d-%d-%d-%d" % [window.size.x, window.size.y, refresh, fps_option, _quality]
 	if _key == new_key: return
 	_key = new_key
-	_effects(_quality!=0)
+	_effects(_initial_tier())
 	_slow_windows=0
 	_last_frame=0
-	_cooldown=3.
+	_cooldown=1. if _mobile else 3.
 	_options = [120, 60, 45] if refresh == 120 else [45]
 	if fps_option != 0:
 		_options.clear()
@@ -85,7 +85,7 @@ func _recalibrate() -> void:
 		if saved is Vector4i and _options.has(saved.x) and saved.y in range(SCALES.size()):
 			target = saved.x
 			measured = saved.z
-			_effects(saved.w==1)
+			_effects(saved.w)
 			_apply_scale(SCALES[saved.y])
 			return
 
@@ -93,12 +93,16 @@ func _recalibrate() -> void:
 	_rates.clear()
 	_results.clear()
 	# Avoid allocating a supersampled render target on high-DPI phones.
-	_scale_index = 1 if _ios else 0
+	_scale_index = 2 if _mobile else 0
 	_trial()
 
-func _effects(full:bool) -> void:
-	_high=full
-	lighting.quality(full)
+func _initial_tier() -> int:
+	if _quality==2: return 1 if _mobile else 2
+	return 0 if _quality==3 else _quality+1
+
+func _effects(tier:int) -> void:
+	_tier=tier
+	lighting.quality(tier==2,tier==0)
 
 # Require two bad windows. Ignore isolated hitches, pauses and hidden tabs.
 # Keep reductions for this session to avoid oscillating mid-corner.
@@ -112,11 +116,11 @@ func watch(racing:bool) -> void:
 	var now:=Time.get_ticks_usec()
 	var dt:=(now-_last_frame)*.000001
 	_last_frame=now
-	if dt>.4 or dt<=0.: return
+	if dt>1. or dt<=0.: return
 	if _cooldown>0.:
 		_cooldown-=dt
 		return
-	_watch_time+=minf(dt,.1)
+	_watch_time+=dt
 	_frames+=1
 	if _watch_time<1.5: return
 	_slow_windows=_slow_windows+1 if _frames/_watch_time<target*.88 else 0
@@ -124,11 +128,16 @@ func watch(racing:bool) -> void:
 	_frames=0
 	if _slow_windows<2: return
 	_slow_windows=0
-	_cooldown=5.
-	if _quality==2 and _high: _effects(false)
+	_cooldown=1. if _mobile else 5.
+	if _quality==2 and _tier>0:
+		_effects(_tier-1)
 	elif scale_option==0:
 		var idx:=SCALES.find(scale)
-		if idx>=0 and idx+1<SCALES.size(): _apply_scale(SCALES[idx+1])
+		if idx<0 or idx+1>=SCALES.size(): return
+		_apply_scale(SCALES[idx+1])
+	else: return
+	# Remember the real race load instead of restoring an optimistic menu result.
+	if scale_option==0 and not _key.is_empty(): _save_result()
 
 func _apply_scale(value: float) -> void:
 	scale = value
@@ -168,8 +177,8 @@ func tick(sample_scene: bool) -> void:
 		if not _results.has(goal) and fps >= (45. if goal==45 else goal*.94) and p90 <= 1.25/goal:
 			_results[goal] = scale
 	# Try lighter effects at native resolution before sacrificing sharpness.
-	if _quality==2 and _high and scale==1. and not _results.has(_options[0]):
-		_effects(false)
+	if _quality==2 and _tier>0 and scale<=1. and not _results.has(_options[0]):
+		_effects(_tier-1)
 		_results.clear()
 		_trial()
 		return
@@ -190,15 +199,18 @@ func _finish() -> void:
 	measured = _rates[selected]
 	_apply_scale(selected)
 	testing = false
+	_save_result()
+	print("WEB DISPLAY ", target, " FPS @ ", roundi(scale*100.), "% ", window.size)
+
+func _save_result() -> void:
 	var cache := ConfigFile.new()
 	cache.load(PATH)
-	cache.set_value("tests", _key, Vector4i(target,SCALES.find(scale),measured,int(_high)))
+	cache.set_value("tests", _key, Vector4i(target,SCALES.find(scale),measured,_tier))
 	if cache.save(PATH)==OK: preload("res://scripts/profile.gd").sync_web()
-	print("WEB DISPLAY ", target, " FPS @ ", roundi(scale*100.), "% ", window.size)
 
 func status() -> String:
 	if testing: return "正在测试清晰度…  %d%%"%roundi(scale*100.)
 	var label := "画质目标 %d FPS  ·  3D %d%%"%[target,roundi(scale*100.)]
-	label += "  ·  特效"+("高" if _high else "中")
+	label += "  ·  特效"+str(["低","中","高"][_tier])
 	if measured>0: label += "  ·  首测 %d FPS"%measured
 	return label

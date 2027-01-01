@@ -33,7 +33,7 @@ func present(c, replay:=false) -> bool:
 func handle(c,event:InputEvent) -> void:
 	var confirm := false
 	if event is InputEventScreenTouch or event is InputEventMouseButton:
-		confirm = event.pressed and CONFIRM_RECT.has_point(event.position*SCREEN/c.size)
+		confirm = event.pressed and CONFIRM_RECT.has_point(event.position-(c.size-SCREEN)*.5)
 	elif event is InputEventKey:
 		confirm = event.pressed and not event.echo and event.keycode in [KEY_ENTER,KEY_SPACE,KEY_ESCAPE]
 	elif event is InputEventJoypadButton:
@@ -79,8 +79,9 @@ func _keys(c,labels:String,center:Vector2,tint:Color) -> void:
 func paint(c) -> void:
 	var touch := active=="touch"
 	var keyboard := active=="keyboard"
-	var scale:Vector2 = c.size/SCREEN
-	c.draw_set_transform(Vector2.ZERO,0.,scale)
+	var scale:=Vector2.ONE
+	c.draw_rect(Rect2(Vector2.ZERO,c.size),Color("080923"))
+	c.draw_set_transform((c.size-SCREEN)*.5,0.,scale)
 	c.draw_texture_rect(c.game.ui.backdrop,Rect2(Vector2.ZERO,SCREEN),false)
 	c.draw_rect(Rect2(Vector2.ZERO,SCREEN),Color(.02,.015,.105,.58))
 	_plate(c,Rect2(682,-8,1440,1096),Color("080923e8"),205.)
@@ -125,7 +126,7 @@ func paint(c) -> void:
 				2: c._brake(false)
 				3: c._pause_icon()
 			preview = Vector2.ZERO
-			c.draw_set_transform(Vector2.ZERO,0.,scale)
+			c.draw_set_transform((c.size-SCREEN)*.5,0.,scale)
 		else: _keys(c,keys[i],center,ink)
 		_text(c,names[i],base.x+340,base.y+72,37,Color.WHITE)
 		_text(c,notes[i],base.x+340,base.y+124,28,MUTED)

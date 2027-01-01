@@ -22,6 +22,10 @@
 
 首次进入菜单时自动测试渲染清晰度。普通屏幕以 45 FPS 为目标，高刷新率优先尝试 120 FPS。目标用于选档，实际帧率随场景和设备而变。显示清晰度只调整 3D 渲染比例，特效质量控制灯光、阴影与抗锯齿。两项可分别设为自动。比赛中持续掉帧时优先降低自动特效，再降低自动清晰度，手动选择不变。
 
+宽屏横向扩展视野，触控按键和仪表避让屏幕安全区。低特效保留远处道路、城市轮廓和氮气光效，减少粒子与动态灯光，关闭主光源实时阴影。自动清晰度最低可降至 40%。
+
+主包下载接近结束时，空闲请求可以分担慢分片的剩余字节。支持的浏览器在后台解压和校验。默认使用本站资源。自建镜像时可在加载前将 HTTPS 资源目录写入 window.neonMirrors 数组，保持目录及内容一致，并允许跨域读取、Range 请求和 Content-Range 响应头。
+
 ## 构建与发布
 
 本仓库提供网页版改动文件。由上方原视频置顶评论取得原工程，在含有 NeonDrift 与许可目录的工程根目录合并本仓库文件。保留原工程的其他文件和资源。使用 Godot 4.7.1 及对应 Web 导出模板。
@@ -56,6 +60,6 @@ python3 -m http.server 8776 --bind 127.0.0.1 --directory Build/Web
 
 设置中的「清空资源缓存」需要再次确认，仅清空游戏的 Cache Storage，保留当前内存中的赛道、存档和偏好。存档独立保存在 IndexedDB。清空整个站点的数据会同时删除本机存档和资源。网页入口仍需联网访问。
 
-合并网页版修改时，在原工程根目录执行 `git apply NeonDrift/shaders/night_coat.gdshader.patch`，以减少静态场景的 WebGL 实例参数占用。再执行 `git apply --unidiff-zero NeonDrift/scripts/night_art.gd.patch`，并执行 `git apply --unidiff-zero NeonDrift/web/web_effects.patch`，应用场景批量绘制和相册优化。
+合并网页版修改时，在原工程根目录执行 `git apply NeonDrift/shaders/night_coat.gdshader.patch`，以减少静态场景的 WebGL 实例参数占用。再执行 `git apply --unidiff-zero NeonDrift/scripts/night_art.gd.patch`，并执行 `git apply --unidiff-zero NeonDrift/web/web_effects.patch`，应用场景批量绘制和相册优化。最后执行 `git apply --unidiff-zero NeonDrift/scripts/web_particles.patch`，应用低特效粒子调整与宽屏镜头适配。
 
 网页全屏通过 F11 或设置切换。在浏览器支持并允许锁定 Esc 时，短按 Esc 用于暂停和返回。结算页也可直接点返回。
