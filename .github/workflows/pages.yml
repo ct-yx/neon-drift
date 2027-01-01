@@ -7,6 +7,10 @@ on:
         description: 试玩包对应的 Release 标签
         required: true
         type: string
+      loader_release:
+        description: 仅更新加载器时，包含新版 index.html 的 Release 标签
+        required: false
+        type: string
 
 concurrency:
   group: github-pages
@@ -32,6 +36,22 @@ jobs:
             (cd "$RUNNER_TEMP" && sha256sum -c neon-drift-web.zip.sha256)
           fi
           unzip -q "$RUNNER_TEMP/neon-drift-web.zip" -d site
+
+      - name: 应用加载器修复
+        if: inputs.loader_release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOADER_TAG: ${{ inputs.loader_release }}
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'index.html' --dir "$RUNNER_TEMP" -- "$LOADER_TAG"
+          for manifest in chapterFiles bootFiles tiers upgrade; do
+            diff <(grep "^        const $manifest = " site/index.html) \
+                 <(grep "^        const $manifest = " "$RUNNER_TEMP/index.html")
+          done
+          cp "$RUNNER_TEMP/index.html" site/index.html
+
+      - name: 检查试玩包
+        run: |
           test -s site/index.html
           test -s site/index.wasm
           test -s site/index.pck
